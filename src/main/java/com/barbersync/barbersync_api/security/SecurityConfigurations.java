@@ -8,6 +8,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -18,6 +19,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 
 @Configuration
 @EnableWebSecurity
+@EnableMethodSecurity
 public class SecurityConfigurations {
 
     @Autowired
@@ -31,30 +33,35 @@ public class SecurityConfigurations {
         return http
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-
                 .authorizeHttpRequests(req ->
                     req.requestMatchers(HttpMethod.POST, "/auth/**").permitAll()
-                    .requestMatchers(HttpMethod.POST, "/clientes/authenticate-me").hasAnyAuthority("ADMIN", "CLIENTE")
-                    .requestMatchers(HttpMethod.POST, "/barbeiros/authenticate-me").hasAnyAuthority("ADMIN", "BARBEIRO")
-                    .requestMatchers(HttpMethod.POST, "/admins/authenticate-me").hasAuthority("ADMIN")
-                    .requestMatchers(HttpMethod.POST, "/clientes").permitAll()
-                    .requestMatchers(HttpMethod.POST, "/barbeiros").permitAll()
-                    .requestMatchers(HttpMethod.POST, "/admins").hasAuthority("ADMIN")
-                    .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
-                    .requestMatchers(HttpMethod.PUT, "/clientes").hasAnyAuthority("CLIENTE", "ADMIN")
-                    .requestMatchers(HttpMethod.PUT, "/barbeiros").hasAnyAuthority("BARBEIRO", "ADMIN")
-                    .requestMatchers(HttpMethod.PUT, "/servico/**").hasAnyAuthority("BARBEIRO", "ADMIN")
-                    .requestMatchers(HttpMethod.PUT, "/admins").hasAuthority("ADMIN")
-                    .requestMatchers(HttpMethod.GET, "/admins").hasAuthority("ADMIN")
-                    .requestMatchers(HttpMethod.POST, "/servico").hasAnyAuthority("BARBEIRO", "ADMIN")
-                    .requestMatchers(HttpMethod.DELETE, "/barbeiros/**").hasAnyAuthority("BARBEIRO", "ADMIN")
-                    .requestMatchers(HttpMethod.DELETE, "/clientes/**").hasAnyAuthority("CLIENTE", "ADMIN")
-                    .requestMatchers(HttpMethod.DELETE, "/servico/**").hasAnyAuthority("BARBEIRO", "ADMIN")
-                    .requestMatchers(HttpMethod.DELETE, "/admins/**").hasAuthority("ADMIN")
-                    .requestMatchers(HttpMethod.PATCH, "/agendamentos/concluir/**").hasAnyAuthority("ADMIN", "BARBEIRO", "CLIENTE")
-                    .requestMatchers(HttpMethod.PATCH, "/agendamentos/cancelar/**").hasAnyAuthority("ADMIN", "BARBEIRO", "CLIENTE")
-                    .requestMatchers(HttpMethod.DELETE, "/agendamentos/**").hasAnyAuthority("ADMIN", "BARBEIRO")
-                    .anyRequest().permitAll())
+                    .requestMatchers(HttpMethod.GET, "/health").permitAll()
+                    .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/error").permitAll()
+                    .requestMatchers(HttpMethod.POST, "/usuarios").permitAll()
+                    .requestMatchers(HttpMethod.GET, "/usuarios/authenticate-me").authenticated()
+                    .requestMatchers(HttpMethod.GET, "/usuarios").hasAuthority("BS_ADMIN")
+                    .requestMatchers(HttpMethod.GET, "/usuarios/*").authenticated()
+                    .requestMatchers(HttpMethod.PUT, "/usuarios/*").authenticated()
+                    .requestMatchers(HttpMethod.DELETE, "/usuarios/*").hasAuthority("BS_ADMIN")
+                    .requestMatchers(HttpMethod.GET, "/barbearias/*/usuarios").hasAnyAuthority("BS_ADMIN", "ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/barbearias/*/usuarios").hasAnyAuthority("BS_ADMIN", "ADMIN")
+                    .requestMatchers(HttpMethod.PUT, "/barbearias/*/usuarios/**").hasAnyAuthority("BS_ADMIN", "ADMIN")
+                    .requestMatchers(HttpMethod.DELETE, "/barbearias/*/usuarios/**").hasAnyAuthority("BS_ADMIN", "ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/barbearias/*/servicos").hasAnyAuthority("BS_ADMIN", "ADMIN", "BARBEIRO")
+                    .requestMatchers(HttpMethod.PUT, "/barbearias/*/servicos/**").hasAnyAuthority("BS_ADMIN", "ADMIN", "BARBEIRO")
+                    .requestMatchers(HttpMethod.DELETE, "/barbearias/*/servicos/**").hasAnyAuthority("BS_ADMIN", "ADMIN", "BARBEIRO")
+                    .requestMatchers(HttpMethod.PUT, "/barbearias/*/horarios").hasAnyAuthority("BS_ADMIN", "ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/barbearias").hasAuthority("BS_ADMIN")
+                    .requestMatchers(HttpMethod.PUT, "/barbearias/*").hasAnyAuthority("BS_ADMIN", "ADMIN")
+                    .requestMatchers(HttpMethod.DELETE, "/barbearias/*").hasAuthority("BS_ADMIN")
+                    .requestMatchers(HttpMethod.GET, "/barbearias/**").permitAll()
+                    .requestMatchers(HttpMethod.POST, "/agendamentos/admin-side").hasAnyAuthority("BS_ADMIN", "ADMIN", "BARBEIRO")
+                    .requestMatchers(HttpMethod.POST, "/agendamentos/client-side").hasAuthority("CLIENTE")
+                    .requestMatchers(HttpMethod.PATCH, "/agendamentos/concluir/**").hasAnyAuthority("BS_ADMIN", "ADMIN", "BARBEIRO", "CLIENTE")
+                    .requestMatchers(HttpMethod.PATCH, "/agendamentos/cancelar/**").hasAnyAuthority("BS_ADMIN", "ADMIN", "BARBEIRO", "CLIENTE")
+                    .requestMatchers(HttpMethod.DELETE, "/agendamentos/**").hasAnyAuthority("BS_ADMIN", "ADMIN", "BARBEIRO")
+                    .requestMatchers(HttpMethod.GET, "/agendamentos").authenticated()
+                    .anyRequest().authenticated())
                 .addFilterBefore(securityFilter, UsernamePasswordAuthenticationFilter.class)
                 .build();
     }
@@ -71,5 +78,4 @@ public class SecurityConfigurations {
         provider.setPasswordEncoder(encoder);
         return new ProviderManager(provider);
     }
-
 }

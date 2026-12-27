@@ -7,6 +7,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
 import java.time.LocalDateTime;
+import java.util.Optional;
+import java.util.UUID;
 
 public interface AgendamentoRepository extends JpaRepository<Agendamento, Long> {
 
@@ -17,4 +19,8 @@ public interface AgendamentoRepository extends JpaRepository<Agendamento, Long> 
     Boolean findByAgendamentoClienteConflict(Long clienteId, LocalDateTime dataInicio, LocalDateTime dataFinal);
 
     Page<Agendamento> findAll(Pageable pageable);
+
+    Page<Agendamento> findAllByBarbeariaId(UUID barbeariaId, Pageable pageable);
+
+    Optional<Agendamento> findByIdAndBarbeariaId(Long id, UUID barbeariaId);
 }

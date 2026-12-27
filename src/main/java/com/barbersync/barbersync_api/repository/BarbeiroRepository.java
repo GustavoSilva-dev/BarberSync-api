@@ -21,6 +21,6 @@ public interface BarbeiroRepository extends JpaRepository<Barbeiro, Long> {
     @Query("SELECT b FROM Barbeiro b WHERE b.usuario.email = :subject LIMIT 1")
     UserDetails findBySubject(String subject);
 
-    @Query("SELECT b FROM Barbeiro b WHERE b.status = 'ATIVO' LIMIT 1")
-    Barbeiro findByAtivo(@NotNull(message = "Associe o barbeiro ao agendamento") Long aLong);
+    @Query("SELECT b FROM Barbeiro b WHERE b.id = :id AND b.status = 'ATIVO'")
+    Barbeiro findByAtivo(Long id);
 }

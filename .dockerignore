@@ -9,3 +9,7 @@ README.md
 *.iml
 *.iws
 target
+.env
+.env.*
+compose.yaml
+docker-compose.yml

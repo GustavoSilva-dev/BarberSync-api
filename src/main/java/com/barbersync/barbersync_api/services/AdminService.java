@@ -1,22 +1,30 @@
 package com.barbersync.barbersync_api.services;
 
-import com.barbersync.barbersync_api.model.Admin;
-import com.barbersync.barbersync_api.model.Usuario;
 import com.barbersync.barbersync_api.dto.usuario.DadosAlteracaoAdmin;
 import com.barbersync.barbersync_api.dto.usuario.DadosCadastroAdmin;
+import com.barbersync.barbersync_api.exception.UsuarioNotFoundException;
+import com.barbersync.barbersync_api.exception.ValidacaoException;
+import com.barbersync.barbersync_api.model.Admin;
+import com.barbersync.barbersync_api.model.BarberSyncAdmin;
+import com.barbersync.barbersync_api.model.BarbeariaUsuario;
+import com.barbersync.barbersync_api.model.Usuario;
+import com.barbersync.barbersync_api.model.enums.BsRole;
 import com.barbersync.barbersync_api.model.enums.Roles;
 import com.barbersync.barbersync_api.model.enums.Status;
 import com.barbersync.barbersync_api.repository.AdminRepository;
+import com.barbersync.barbersync_api.repository.BarberSyncAdminRepository;
+import com.barbersync.barbersync_api.repository.BarbeariaRepository;
+import com.barbersync.barbersync_api.repository.BarbeariaUsuarioRepository;
 import com.barbersync.barbersync_api.repository.UsuariosRepository;
-import com.barbersync.barbersync_api.exception.UsuarioNotFoundException;
-import com.barbersync.barbersync_api.exception.ValidacaoException;
+import com.barbersync.barbersync_api.security.BarbeariaContext;
+import jakarta.persistence.EntityNotFoundException;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.domain.Pageable;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.UUID;
 
 @Service
 public class AdminService {
@@ -30,6 +38,15 @@ public class AdminService {
     @Autowired
     private AdminRepository adminRepository;
 
+    @Autowired
+    private BarberSyncAdminRepository barberSyncAdminRepository;
+
+    @Autowired
+    private BarbeariaRepository barbeariaRepository;
+
+    @Autowired
+    private BarbeariaUsuarioRepository barbeariaUsuarioRepository;
+
     @Transactional
     public Admin cadastrarUsuarioAdmin(@Valid DadosCadastroAdmin dados) throws Exception {
         try {
@@ -37,7 +54,6 @@ public class AdminService {
             usuario.setNome(dados.nome());
             usuario.setEmail(dados.email());
             usuario.setSenha(passwordEncoder.encode(dados.senha()));
-            usuario.setRole(Roles.ADMIN);
 
             Admin admin = new Admin();
             admin.setUsuario(usuario);
@@ -45,11 +61,30 @@ public class AdminService {
             admin.setStatus(Status.ATIVO);
 
             usuariosRepository.save(usuario);
-            return adminRepository.save(admin);
+            adminRepository.save(admin);
+
+            UUID barbeariaId = BarbeariaContext.getBarbeariaId();
+
+            BarberSyncAdmin bsAdmin = new BarberSyncAdmin();
+            bsAdmin.setUsuario(usuario);
+            bsAdmin.setBsRole(barbeariaId == null ? BsRole.ADMIN : BsRole.USER);
+            barberSyncAdminRepository.save(bsAdmin);
+
+            if (barbeariaId != null) {
+                var barbearia = barbeariaRepository.findById(barbeariaId)
+                        .orElseThrow(() -> new EntityNotFoundException("Barbearia não encontrada."));
+                BarbeariaUsuario vinculo = new BarbeariaUsuario();
+                vinculo.setBarbearia(barbearia);
+                vinculo.setUsuario(usuario);
+                vinculo.setRole(Roles.ADMIN);
+                vinculo.setAtivo(true);
+                barbeariaUsuarioRepository.save(vinculo);
+            }
+
+            return admin;
         } catch (Exception e) {
             throw new Exception("Dados faltantes ou incorretos: " + e.getMessage());
         }
-
     }
 
     @Transactional
@@ -59,11 +94,11 @@ public class AdminService {
 
             var usuario = usuariosRepository.getReferenceById(admin.getUsuario().getId());
 
-            if (dados.nome() != null){
+            if (dados.nome() != null) {
                 usuario.setNome(dados.nome());
             }
 
-            if (dados.email() != null){
+            if (dados.email() != null) {
                 usuario.setEmail(dados.email());
             }
 
@@ -71,7 +106,7 @@ public class AdminService {
                 usuario.setSenha(passwordEncoder.encode(dados.senha()));
             }
 
-            if (dados.adminKey() != null){
+            if (dados.adminKey() != null) {
                 admin.setAdminKey(dados.adminKey());
             }
         } catch (Exception e) {
@@ -82,7 +117,7 @@ public class AdminService {
     @Transactional
     public void desativarAdmin(Long id) throws Exception {
         try {
-            if (adminRepository.countAllByAtivo() > 0){
+            if (adminRepository.countAllByAtivo() > 0) {
                 var admin = adminRepository.findById(id).orElseThrow(() -> new UsuarioNotFoundException("Admin não identificado no sistema"));
 
                 admin.setStatus(Status.DESATIVO);
@@ -96,11 +131,6 @@ public class AdminService {
 
     public boolean validarKey(@Valid String adminKey) {
         var admin = adminRepository.findByAdminKey(adminKey);
-
-        if(admin != null){
-            return true;
-        }
-
-        return false;
+        return admin != null;
     }
 }
