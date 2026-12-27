@@ -1,4 +1,12 @@
 package com.barbersync.barbersync_api.dto.auth;
 
-public record DadosRetornoAutenticacao(String tokenJWT) {
+import com.barbersync.barbersync_api.model.enums.BsRole;
+
+import java.util.List;
+
+public record DadosRetornoAutenticacao(
+        String tokenJWT,
+        BsRole bsRole,
+        List<DadosVinculoResumo> barbearias
+) {
 }

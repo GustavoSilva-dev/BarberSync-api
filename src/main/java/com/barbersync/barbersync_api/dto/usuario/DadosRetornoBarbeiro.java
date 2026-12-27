@@ -12,6 +12,6 @@ public record DadosRetornoBarbeiro(
         Roles acesso
 ) {
     public DadosRetornoBarbeiro(Barbeiro barbeiro) {
-        this(barbeiro.getUsuario().getNome(), barbeiro.getUsuario().getEmail(), barbeiro.getTelefone(), barbeiro.getCpf(), barbeiro.getUsuario().getRole());
+        this(barbeiro.getUsuario().getNome(), barbeiro.getUsuario().getEmail(), barbeiro.getTelefone(), barbeiro.getCpf(), Roles.BARBEIRO);
     }
 }

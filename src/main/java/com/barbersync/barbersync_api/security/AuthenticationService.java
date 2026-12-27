@@ -1,8 +1,9 @@
 package com.barbersync.barbersync_api.security;
 
-import com.barbersync.barbersync_api.repository.AdminRepository;
-import com.barbersync.barbersync_api.repository.BarbeiroRepository;
-import com.barbersync.barbersync_api.repository.ClienteRepository;
+import com.barbersync.barbersync_api.model.BarberSyncAdmin;
+import com.barbersync.barbersync_api.model.enums.BsRole;
+import com.barbersync.barbersync_api.repository.BarberSyncAdminRepository;
+import com.barbersync.barbersync_api.repository.UsuariosRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -13,24 +14,20 @@ import org.springframework.stereotype.Service;
 public class AuthenticationService implements UserDetailsService {
 
     @Autowired
-    private AdminRepository adminRepository;
+    private UsuariosRepository usuariosRepository;
 
     @Autowired
-    private BarbeiroRepository barbeiroRepository;
+    private BarberSyncAdminRepository barberSyncAdminRepository;
 
-    @Autowired
-    private ClienteRepository clienteRepository;
-
+    @Override
     public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
-        var admin = adminRepository.findBySubject(email);
-        if (admin != null) return admin;
+        var usuario = usuariosRepository.findByEmail(email)
+                .orElseThrow(() -> new UsernameNotFoundException("Usuário não encontrado: " + email));
 
-        var cliente = clienteRepository.findBySubject(email);
-        if (cliente != null) return cliente;
+        BsRole bsRole = barberSyncAdminRepository.findByUsuarioId(usuario.getId())
+                .map(BarberSyncAdmin::getBsRole)
+                .orElse(BsRole.USER);
 
-        var barbeiro = barbeiroRepository.findBySubject(email);
-        if (barbeiro != null) return barbeiro;
-
-        throw new UsernameNotFoundException("Usuário não encontrado: " + email);
+        return new UsuarioAutenticado(usuario, bsRole, null, null);
     }
 }

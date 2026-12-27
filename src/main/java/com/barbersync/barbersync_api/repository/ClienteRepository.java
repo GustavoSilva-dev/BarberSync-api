@@ -12,7 +12,7 @@ import java.util.Optional;
 public interface ClienteRepository extends JpaRepository<Cliente, Long> {
     Optional<Cliente> findByUsuarioEmail(String email);
 
-    @Query("SELECT c FROM Cliente c WHERE c.status = 'ATIVO' LIMIT 1")
+    @Query("SELECT c FROM Cliente c WHERE c.id = :id AND c.status = 'ATIVO'")
     Cliente findByAtivo(Long id);
 
     @Query("SELECT c FROM Cliente c WHERE c.status = 'ATIVO'")

@@ -4,12 +4,9 @@ import com.auth0.jwt.JWT;
 import com.auth0.jwt.algorithms.Algorithm;
 import com.auth0.jwt.exceptions.JWTCreationException;
 import com.auth0.jwt.exceptions.JWTVerificationException;
-import com.auth0.jwt.interfaces.DecodedJWT;
-import com.barbersync.barbersync_api.model.Admin;
-import com.barbersync.barbersync_api.model.Barbeiro;
-import com.barbersync.barbersync_api.model.Cliente;
 import com.barbersync.barbersync_api.exception.TokenException;
-import com.barbersync.barbersync_api.exception.ValidacaoException;
+import com.barbersync.barbersync_api.model.Usuario;
+import com.barbersync.barbersync_api.model.enums.BsRole;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -23,63 +20,38 @@ public class TokenService {
     @Value("${api.security.secret}")
     private String secret;
 
-    public String gerarToken(Barbeiro barbeiro) throws RuntimeException {
+    public String gerarToken(Usuario usuario, BsRole bsRole) {
         try {
             Algorithm algorithm = Algorithm.HMAC256(secret);
-            String token = JWT.create()
+            BsRole roleEfetiva = bsRole != null ? bsRole : BsRole.USER;
+            return JWT.create()
                     .withIssuer("barbersync-system")
-                    .withSubject(barbeiro.getUsuario().getEmail())
-                    .withClaim("role", "BARBEIRO")
+                    .withSubject(usuario.getEmail())
+                    .withClaim("usuarioId", usuario.getId())
+                    .withClaim("bsRole", roleEfetiva.name())
                     .withExpiresAt(dataExpiracao())
                     .sign(algorithm);
-            return token;
-        } catch (JWTCreationException exception){
+        } catch (JWTCreationException exception) {
             throw new RuntimeException("Erro ao gerar token: " + exception.getMessage());
         }
     }
 
-    public String gerarToken(Cliente cliente) throws RuntimeException {
-        try {
-            Algorithm algorithm = Algorithm.HMAC256(secret);
-            String token = JWT.create()
-                    .withIssuer("barbersync-system")
-                    .withSubject(cliente.getUsuario().getEmail())
-                    .withClaim("role", "CLIENTE")
-                    .withExpiresAt(dataExpiracao())
-                    .sign(algorithm);
-            return token;
-        } catch (JWTCreationException exception){
-            throw new RuntimeException("Erro ao gerar token: " + exception.getMessage());
-        }
-    }
-
-    public String gerarToken(Admin admin) throws RuntimeException {
-        try {
-            Algorithm algorithm = Algorithm.HMAC256(secret);
-            String token = JWT.create()
-                    .withIssuer("barbersync-system")
-                    .withSubject(admin.getUsuario().getEmail())
-                    .withClaim("role", "ADMIN")
-                    .withExpiresAt(dataExpiracao())
-                    .sign(algorithm);
-            return token;
-        } catch (JWTCreationException exception){
-            throw new RuntimeException("Erro ao gerar token: " + exception.getMessage());
-        }
-    }
-
-    private Instant dataExpiracao(){
+    private Instant dataExpiracao() {
         return LocalDateTime.now()
                 .plusHours(2)
                 .toInstant(ZoneOffset.of("-03:00"));
     }
 
     public String coletarSubject(String token) {
+        try {
             Algorithm algorithm = Algorithm.HMAC256(secret);
             return JWT.require(algorithm)
                     .withIssuer("barbersync-system")
                     .build()
                     .verify(token)
                     .getSubject();
+        } catch (JWTVerificationException exception) {
+            throw new TokenException("Token JWT inválido ou expirado.");
+        }
     }
 }

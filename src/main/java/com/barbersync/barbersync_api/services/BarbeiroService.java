@@ -1,19 +1,29 @@
 package com.barbersync.barbersync_api.services;
 
-import com.barbersync.barbersync_api.model.Barbeiro;
-import com.barbersync.barbersync_api.model.Usuario;
-import com.barbersync.barbersync_api.model.enums.Roles;
-import com.barbersync.barbersync_api.model.enums.Status;
 import com.barbersync.barbersync_api.dto.usuario.DadosAlteracaoBarbeiro;
 import com.barbersync.barbersync_api.dto.usuario.DadosCadastroBarbeiro;
+import com.barbersync.barbersync_api.model.BarberSyncAdmin;
+import com.barbersync.barbersync_api.model.BarbeariaUsuario;
+import com.barbersync.barbersync_api.model.Barbeiro;
+import com.barbersync.barbersync_api.model.Usuario;
+import com.barbersync.barbersync_api.model.enums.BsRole;
+import com.barbersync.barbersync_api.model.enums.Roles;
+import com.barbersync.barbersync_api.model.enums.Status;
+import com.barbersync.barbersync_api.repository.BarberSyncAdminRepository;
+import com.barbersync.barbersync_api.repository.BarbeariaRepository;
+import com.barbersync.barbersync_api.repository.BarbeariaUsuarioRepository;
 import com.barbersync.barbersync_api.repository.BarbeiroRepository;
 import com.barbersync.barbersync_api.repository.UsuariosRepository;
+import com.barbersync.barbersync_api.security.BarbeariaContext;
+import jakarta.persistence.EntityNotFoundException;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.UUID;
 
 @Service
 public class BarbeiroService {
@@ -27,6 +37,15 @@ public class BarbeiroService {
     @Autowired
     private BarbeiroRepository barbeiroRepository;
 
+    @Autowired
+    private BarberSyncAdminRepository barberSyncAdminRepository;
+
+    @Autowired
+    private BarbeariaRepository barbeariaRepository;
+
+    @Autowired
+    private BarbeariaUsuarioRepository barbeariaUsuarioRepository;
+
     @Transactional
     public Barbeiro cadastrarUsuarioBarbeiro(@Valid DadosCadastroBarbeiro dados) throws Exception {
         try {
@@ -34,16 +53,32 @@ public class BarbeiroService {
             usuario.setNome(dados.nome());
             usuario.setEmail(dados.email());
             usuario.setSenha(passwordEncoder.encode(dados.senha()));
-            usuario.setRole(Roles.BARBEIRO);
 
             Barbeiro barbeiro = new Barbeiro();
             barbeiro.setCpf(dados.cpf());
-            barbeiro.setTelefone(dados.cpf());
+            barbeiro.setTelefone(dados.telefone());
             barbeiro.setUsuario(usuario);
             barbeiro.setStatus(Status.ATIVO);
 
             usuariosRepository.save(usuario);
             barbeiroRepository.save(barbeiro);
+
+            BarberSyncAdmin bsAdmin = new BarberSyncAdmin();
+            bsAdmin.setUsuario(usuario);
+            bsAdmin.setBsRole(BsRole.USER);
+            barberSyncAdminRepository.save(bsAdmin);
+
+            UUID barbeariaId = BarbeariaContext.getBarbeariaId();
+            if (barbeariaId != null) {
+                var barbearia = barbeariaRepository.findById(barbeariaId)
+                        .orElseThrow(() -> new EntityNotFoundException("Barbearia não encontrada."));
+                BarbeariaUsuario vinculo = new BarbeariaUsuario();
+                vinculo.setBarbearia(barbearia);
+                vinculo.setUsuario(usuario);
+                vinculo.setRole(Roles.BARBEIRO);
+                vinculo.setAtivo(true);
+                barbeariaUsuarioRepository.save(vinculo);
+            }
 
             return barbeiro;
         } catch (Exception e) {
@@ -58,19 +93,19 @@ public class BarbeiroService {
 
             var usuario = usuariosRepository.getReferenceById(barbeiro.getUsuario().getId());
 
-            if(dados.nome() != null){
+            if (dados.nome() != null) {
                 usuario.setNome(dados.nome());
             }
 
-            if(dados.email() != null){
+            if (dados.email() != null) {
                 usuario.setEmail(dados.email());
             }
 
-            if(dados.telefone() != null){
+            if (dados.telefone() != null) {
                 barbeiro.setTelefone(dados.telefone());
             }
 
-            if(dados.cpf() != null){
+            if (dados.cpf() != null) {
                 barbeiro.setCpf(dados.cpf());
             }
 

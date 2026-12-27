@@ -1,25 +1,19 @@
 package com.barbersync.barbersync_api.controller;
 
-import com.barbersync.barbersync_api.model.Admin;
-import com.barbersync.barbersync_api.model.Barbeiro;
-import com.barbersync.barbersync_api.model.Cliente;
-import com.barbersync.barbersync_api.dto.auth.DadosAutenticarAdmin;
-import com.barbersync.barbersync_api.dto.auth.DadosAutenticarClienteBarbeiro;
+import com.barbersync.barbersync_api.dto.auth.DadosLogin;
 import com.barbersync.barbersync_api.dto.auth.DadosRetornoAutenticacao;
-import com.barbersync.barbersync_api.repository.AdminRepository;
-import com.barbersync.barbersync_api.repository.BarbeiroRepository;
-import com.barbersync.barbersync_api.repository.ClienteRepository;
-import com.barbersync.barbersync_api.services.AdminService;
-import com.barbersync.barbersync_api.exception.ValidacaoException;
+import com.barbersync.barbersync_api.dto.auth.DadosVinculoResumo;
+import com.barbersync.barbersync_api.repository.BarbeariaUsuarioRepository;
 import com.barbersync.barbersync_api.security.TokenService;
+import com.barbersync.barbersync_api.security.UsuarioAutenticado;
 import io.swagger.v3.oas.annotations.Operation;
-import jakarta.persistence.EntityNotFoundException;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -34,88 +28,24 @@ public class AutenticacaoController {
     private TokenService tokenService;
 
     @Autowired
-    private AdminService adminService;
+    private BarbeariaUsuarioRepository barbeariaUsuarioRepository;
 
-    @Autowired
-    private ClienteRepository clienteRepository;
-
-    @Autowired
-    private BarbeiroRepository barbeiroRepository;
-
-    @Autowired
-    private AdminRepository adminRepository;
-
-    @PostMapping("/cliente")
+    @PostMapping("/login")
     @Operation(
-            summary = "Autenticar usuário CLIENTE",
-            description = "Endpoint POST para autenticar um cliente, recebendo nível de acesso e token JWT temporário."
+            summary = "Autenticar usuário no BarberSync",
+            description = "Endpoint POST unificado para autenticar um usuário por email e senha, retornando token JWT, papel global (bsRole) e as barbearias vinculadas."
     )
-    public ResponseEntity autenticarCliente(@Valid DadosAutenticarClienteBarbeiro dados){
-        try {
-            var cliente = clienteRepository.findByUsuarioEmail(dados.email());
+    public ResponseEntity<DadosRetornoAutenticacao> autenticar(@RequestBody @Valid DadosLogin dados) {
+        var token = new UsernamePasswordAuthenticationToken(dados.email(), dados.senha());
+        var autenticacao = authenticationManager.authenticate(token);
+        var principal = (UsuarioAutenticado) autenticacao.getPrincipal();
 
-            if(cliente.isPresent()){
-                var token = new UsernamePasswordAuthenticationToken(dados.email(), dados.senha());
-                var autenticacao = authenticationManager.authenticate(token);
-                var tokenJWT = tokenService.gerarToken((Cliente) autenticacao.getPrincipal());
+        var tokenJWT = tokenService.gerarToken(principal.getUsuario(), principal.getBsRole());
+        var barbearias = barbeariaUsuarioRepository.findByUsuarioIdAndAtivoTrue(principal.getUsuarioId())
+                .stream()
+                .map(DadosVinculoResumo::new)
+                .toList();
 
-                return ResponseEntity.ok(new DadosRetornoAutenticacao(tokenJWT));
-            } else throw new EntityNotFoundException("Perfil de cliente não encontrado para este usuário.");
-        } catch (Exception e) {
-            e.getStackTrace();
-            return ResponseEntity.status(401).body("Falha na autenticação: " + e.getMessage());
-        }
-    }
-
-    @PostMapping("/barbeiro")
-    @Operation(
-            summary = "Autenticar usuário BARBEIRO",
-            description = "Endpoint POST para autenticar um barbeiro, recebendo nível de acesso e token JWT temporário."
-    )
-    public ResponseEntity autenticarBarbeiro(@Valid DadosAutenticarClienteBarbeiro dados){
-        try {
-            var barbeiro = barbeiroRepository.findByUsuarioEmail(dados.email());
-
-            if(barbeiro.isPresent()){
-                var token = new UsernamePasswordAuthenticationToken(dados.email(), dados.senha());
-                var autenticacao = authenticationManager.authenticate(token);
-                var tokenJWT = tokenService.gerarToken((Barbeiro) autenticacao.getPrincipal());
-
-                return ResponseEntity.ok(new DadosRetornoAutenticacao(tokenJWT));
-            } else throw new EntityNotFoundException("Perfil de barbeiro não encontrado para este usuário.");
-        } catch (Exception e) {
-            e.getStackTrace();
-            return ResponseEntity.status(401).body("Falha na autenticação: " + e.getMessage());
-        }
-
-    }
-
-    @PostMapping("/admin")
-    @Operation(
-            summary = "Autenticar usuário ADMIN",
-            description = "Endpoint POST para autenticar um administrador, recebendo nível de acesso e token JWT temporário."
-    )
-    public ResponseEntity autenticarAdmin(@Valid DadosAutenticarAdmin dados){
-        try {
-            var admin = adminRepository.findByUsuarioEmail(dados.email());
-
-            if(admin.isPresent()){
-                boolean validador = adminService.validarKey(dados.adminKey());
-
-                if(validador) {
-                    var token = new UsernamePasswordAuthenticationToken(dados.email(), dados.senha());
-                    var autenticacao = authenticationManager.authenticate(token);
-                    var tokenJWT = tokenService.gerarToken((Admin) autenticacao.getPrincipal());
-
-                    return ResponseEntity.ok(new DadosRetornoAutenticacao(tokenJWT));
-                } else {
-                    throw new ValidacaoException("Chave de admin inválida.");
-                }
-            } else throw new EntityNotFoundException("Perfil de cliente não encontrado para este usuário.");
-        } catch (Exception e) {
-            e.getStackTrace();
-            return ResponseEntity.status(401).body("Falha na autenticação: " + e.getMessage());
-        }
-
+        return ResponseEntity.ok(new DadosRetornoAutenticacao(tokenJWT, principal.getBsRole(), barbearias));
     }
 }

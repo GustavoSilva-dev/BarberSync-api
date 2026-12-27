@@ -1,74 +1,133 @@
 package com.barbersync.barbersync_api.security;
 
-import com.barbersync.barbersync_api.repository.AdminRepository;
-import com.barbersync.barbersync_api.repository.BarbeiroRepository;
-import com.barbersync.barbersync_api.repository.ClienteRepository;
+import com.barbersync.barbersync_api.exception.TokenException;
+import com.barbersync.barbersync_api.model.BarberSyncAdmin;
+import com.barbersync.barbersync_api.model.BarbeariaUsuario;
+import com.barbersync.barbersync_api.model.enums.BsRole;
+import com.barbersync.barbersync_api.model.enums.Roles;
+import com.barbersync.barbersync_api.repository.BarberSyncAdminRepository;
+import com.barbersync.barbersync_api.repository.BarbeariaUsuarioRepository;
+import com.barbersync.barbersync_api.repository.UsuariosRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Component
 public class SecurityFilter extends OncePerRequestFilter {
 
-    @Autowired
-    private ClienteRepository clienteRepository;
+    private static final Pattern BARBEARIA_PATH_PATTERN = Pattern.compile(
+            "^/barbearias/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(/.*)?$"
+    );
 
     @Autowired
-    private AdminRepository adminRepository;
+    private UsuariosRepository usuariosRepository;
 
     @Autowired
-    private BarbeiroRepository barbeiroRepository;
+    private BarberSyncAdminRepository barberSyncAdminRepository;
+
+    @Autowired
+    private BarbeariaUsuarioRepository barbeariaUsuarioRepository;
 
     @Autowired
     private TokenService tokenService;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException {
-        String token = recuperarToken(request);
-
-        if (token != null){
-            String subject = tokenService.coletarSubject(token);
-
-            var admin = adminRepository.findBySubject(subject);
-            if (admin != null ) {
-                var authentication = new UsernamePasswordAuthenticationToken(admin, null, admin.getAuthorities());
-
-                SecurityContextHolder.getContext().setAuthentication(authentication);
+        try {
+            UUID barbeariaId = null;
+            String barbeariaHeader = request.getHeader(BarbeariaContext.HEADER_BARBEARIA_ID);
+            if (barbeariaHeader != null && !barbeariaHeader.isBlank()) {
+                try {
+                    barbeariaId = UUID.fromString(barbeariaHeader.trim());
+                } catch (IllegalArgumentException ex) {
+                    escreverErro(response, HttpStatus.BAD_REQUEST, "Header X-Barbearia-Id inválido.");
+                    return;
+                }
+            } else {
+                barbeariaId = extrairBarbeariaIdDoPath(request.getRequestURI());
             }
 
-            var cliente = clienteRepository.findBySubject(subject);
-            if (cliente != null){
-                var authentication = new UsernamePasswordAuthenticationToken(cliente, null, cliente.getAuthorities());
-
-                SecurityContextHolder.getContext().setAuthentication(authentication);
+            if (barbeariaId != null) {
+                BarbeariaContext.setBarbeariaId(barbeariaId);
             }
 
-            var barbeiro = barbeiroRepository.findBySubject(subject);
-            if (barbeiro != null){
-                var authentication = new UsernamePasswordAuthenticationToken(barbeiro, null, barbeiro.getAuthorities());
+            String token = recuperarToken(request);
+            if (token != null) {
+                String subject;
+                try {
+                    subject = tokenService.coletarSubject(token);
+                } catch (TokenException ex) {
+                    escreverErro(response, HttpStatus.UNAUTHORIZED, ex.getMessage());
+                    return;
+                }
 
-                SecurityContextHolder.getContext().setAuthentication(authentication);
+                var usuarioOptional = usuariosRepository.findByEmail(subject);
+                if (usuarioOptional.isPresent()) {
+                    var usuario = usuarioOptional.get();
+                    BsRole bsRole = barberSyncAdminRepository.findByUsuarioId(usuario.getId())
+                            .map(BarberSyncAdmin::getBsRole)
+                            .orElse(BsRole.USER);
+
+                    Roles roleNaBarbearia = null;
+                    if (barbeariaId != null) {
+                        roleNaBarbearia = barbeariaUsuarioRepository
+                                .findByBarbeariaIdAndUsuarioIdAndAtivoTrue(barbeariaId, usuario.getId())
+                                .map(BarbeariaUsuario::getRole)
+                                .orElse(null);
+                    }
+
+                    var principal = new UsuarioAutenticado(usuario, bsRole, barbeariaId, roleNaBarbearia);
+                    var authentication = new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities());
+                    SecurityContextHolder.getContext().setAuthentication(authentication);
+                }
             }
+
+            filterChain.doFilter(request, response);
+        } finally {
+            BarbeariaContext.clear();
         }
-
-        filterChain.doFilter(request, response);
     }
 
-    public String recuperarToken(HttpServletRequest request){
+    public String recuperarToken(HttpServletRequest request) {
         var authenticationHeader = request.getHeader("Authorization");
-
-        if(authenticationHeader != null){
-            return authenticationHeader.replace("Bearer ", "");
+        if (authenticationHeader == null || authenticationHeader.isBlank()) {
+            return null;
         }
+        String token = authenticationHeader.trim();
+        while (token.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            token = token.substring(7).trim();
+        }
+        return token.isEmpty() ? null : token;
+    }
 
+    private UUID extrairBarbeariaIdDoPath(String requestUri) {
+        if (requestUri == null) {
+            return null;
+        }
+        Matcher matcher = BARBEARIA_PATH_PATTERN.matcher(requestUri);
+        if (matcher.matches()) {
+            return UUID.fromString(matcher.group(1));
+        }
         return null;
+    }
+
+    private void escreverErro(HttpServletResponse response, HttpStatus status, String mensagem) throws IOException {
+        response.setStatus(status.value());
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.setCharacterEncoding("UTF-8");
+        response.getWriter().write("{\"message\":\"" + mensagem.replace("\"", "\\\"") + "\"}");
     }
 }
