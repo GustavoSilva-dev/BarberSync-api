@@ -27,4 +27,8 @@ public class Servico {
     @Column(name = "duracaoemminutos")
     private int duracaoEmMinutos;
     private Boolean ativo;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "barbearia_id")
+    private Barbearia barbearia;
 }
