@@ -1,7 +1,6 @@
 package com.barbersync.barbersync_api.model;
 
 import com.barbersync.barbersync_api.model.enums.StatusAgendamento;
-import com.barbersync.barbersync_api.model.enums.Status;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -45,4 +44,7 @@ public class Agendamento {
     @JoinColumn(name = "id_servico")
     private Servico servico;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "barbearia_id")
+    private Barbearia barbearia;
 }

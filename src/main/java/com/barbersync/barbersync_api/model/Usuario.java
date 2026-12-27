@@ -1,16 +1,11 @@
 package com.barbersync.barbersync_api.model;
 
-import com.barbersync.barbersync_api.dto.usuario.DadosCadastroAdmin;
-import com.barbersync.barbersync_api.model.enums.Roles;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.Email;
-import jakarta.validation.constraints.NotBlank;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
-
-import javax.management.relation.Role;
 
 @Entity
 @Table(name = "usuarios")
@@ -29,19 +24,4 @@ public class Usuario {
 
     @Email
     private String email;
-
-    @Enumerated(EnumType.STRING)
-    private Roles role;
-
-    public boolean isCliente() {
-        return this.role == Roles.CLIENTE;
-    }
-
-    public boolean isBarbeiro() {
-        return this.role == Roles.BARBEIRO;
-    }
-
-    public boolean isAdmin() {
-        return this.role == Roles.ADMIN;
-    }
 }
