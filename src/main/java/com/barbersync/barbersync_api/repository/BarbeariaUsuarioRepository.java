@@ -6,6 +6,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -23,4 +24,6 @@ public interface BarbeariaUsuarioRepository extends JpaRepository<BarbeariaUsuar
     boolean existsByBarbeariaIdAndUsuarioId(UUID barbeariaId, Long usuarioId);
 
     boolean existsByBarbeariaIdAndUsuarioIdAndRoleAndAtivoTrue(UUID barbeariaId, Long usuarioId, Roles role);
+
+    boolean existsByBarbeariaIdAndUsuarioIdAndRoleInAndAtivoTrue(UUID barbeariaId, Long usuarioId, Collection<Roles> roles);
 }

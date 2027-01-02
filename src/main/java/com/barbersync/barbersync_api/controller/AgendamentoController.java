@@ -3,12 +3,10 @@ package com.barbersync.barbersync_api.controller;
 import com.barbersync.barbersync_api.dto.agendamento.AgendamentoClientSide;
 import com.barbersync.barbersync_api.dto.agendamento.DadosCadastroAgendamento;
 import com.barbersync.barbersync_api.dto.agendamento.DadosRetornoAgendamento;
-import com.barbersync.barbersync_api.repository.ClienteRepository;
 import com.barbersync.barbersync_api.security.UsuarioAutenticado;
 import com.barbersync.barbersync_api.services.AgendamentoService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
-import jakarta.persistence.EntityNotFoundException;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
@@ -27,9 +25,6 @@ public class AgendamentoController {
 
     @Autowired
     private AgendamentoService service;
-
-    @Autowired
-    private ClienteRepository clienteRepository;
 
     @GetMapping
     @Operation(
@@ -63,20 +58,17 @@ public class AgendamentoController {
             description = "Endpoint POST para criar novos agendamentos, realizado pelo CLIENTE logado, coletando ID pelo Spring Security."
     )
     @SecurityRequirement(name = "bearer-key")
-    @PreAuthorize("hasAuthority('CLIENTE')")
+    @PreAuthorize("isAuthenticated()")
     @Transactional
     public ResponseEntity<DadosRetornoAgendamento> cadastrarAgendamentoCliente(
             @RequestBody @Valid AgendamentoClientSide dados,
             @AuthenticationPrincipal UsuarioAutenticado usuarioAutenticado,
             UriComponentsBuilder uriBuilder
     ) {
-        var clienteAutenticado = clienteRepository.findByUsuarioEmail(usuarioAutenticado.getUsername())
-                .orElseThrow(() -> new EntityNotFoundException("Perfil de cliente não encontrado para este usuário."));
-
         DadosCadastroAgendamento dadosCadastro = new DadosCadastroAgendamento(
                 dados.dataHoraInicio(),
                 dados.barbeiroId(),
-                clienteAutenticado.getId(),
+                usuarioAutenticado.getUsuarioId(),
                 dados.servicoId()
         );
 

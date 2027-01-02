@@ -6,15 +6,16 @@ import com.barbersync.barbersync_api.exception.ValidacaoException;
 import com.barbersync.barbersync_api.middlewares.EmailService;
 import com.barbersync.barbersync_api.model.Agendamento;
 import com.barbersync.barbersync_api.model.Barbearia;
-import com.barbersync.barbersync_api.model.Cliente;
+import com.barbersync.barbersync_api.model.BarbeariaUsuario;
+import com.barbersync.barbersync_api.model.Servico;
+import com.barbersync.barbersync_api.model.Usuario;
 import com.barbersync.barbersync_api.model.enums.Roles;
 import com.barbersync.barbersync_api.model.enums.StatusAgendamento;
 import com.barbersync.barbersync_api.repository.AgendamentoRepository;
 import com.barbersync.barbersync_api.repository.BarbeariaRepository;
 import com.barbersync.barbersync_api.repository.BarbeariaUsuarioRepository;
-import com.barbersync.barbersync_api.repository.BarbeiroRepository;
-import com.barbersync.barbersync_api.repository.ClienteRepository;
 import com.barbersync.barbersync_api.repository.ServicoRepository;
+import com.barbersync.barbersync_api.repository.UsuariosRepository;
 import com.barbersync.barbersync_api.security.BarbeariaContext;
 import com.barbersync.barbersync_api.security.UsuarioAutenticado;
 import com.barbersync.barbersync_api.services.validators.ValidadorAgendamento;
@@ -22,7 +23,6 @@ import jakarta.persistence.EntityNotFoundException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,12 +35,10 @@ import java.util.UUID;
 public class AgendamentoService {
 
     private static final int ANTECEDENCIA_CANCELAMENTO_PADRAO_MIN = 30;
+    private static final List<Roles> ROLES_ATENDIMENTO = List.of(Roles.BARBEIRO, Roles.ADMIN);
 
     @Autowired
-    private ClienteRepository clienteRepository;
-
-    @Autowired
-    private BarbeiroRepository barbeiroRepository;
+    private UsuariosRepository usuariosRepository;
 
     @Autowired
     private ServicoRepository servicoRepository;
@@ -74,11 +72,12 @@ public class AgendamentoService {
 
         validadores.stream().forEach(validador -> validador.validarAgendamento(dados));
 
-        var barbeiro = barbeiroRepository.getReferenceById(dados.barbeiroId());
-        var cliente = clienteRepository.getReferenceById(dados.clienteId());
+        var barbeiro = usuariosRepository.getReferenceById(dados.barbeiroId());
+        var cliente = usuariosRepository.getReferenceById(dados.clienteId());
         var servico = servicoRepository.getReferenceById(dados.servicoId());
 
         Barbearia barbearia = resolverBarbeariaDoAgendamento(servico, barbeiro);
+        garantirVinculoClienteNaBarbearia(barbearia, cliente);
 
         LocalDateTime finalTime = dados.dataHoraInicio().plusMinutes(servico.getDuracaoEmMinutos());
 
@@ -97,9 +96,9 @@ public class AgendamentoService {
 
         if (emailService != null) {
             DadosEmail emailSucesso = new DadosEmail(
-                    agendamento.getCliente().getUsuario().getEmail(),
+                    agendamento.getCliente().getEmail(),
                     "Agendamento realizado com sucesso!",
-                    "Olá, " + agendamento.getCliente().getUsuario().getNome().toUpperCase() + "!\n Seu agendamento com o barbeiro " + agendamento.getBarbeiro().getUsuario().getNome().toUpperCase() + " foi confirmado! Segue abaixo as informações detalhadas: \n\nData e hora de início: " + formatador.format(agendamento.getDataHoraInicio()) + "\nData e hora estimada de finalização: " + formatador.format(agendamento.getDataHoraFinal()) + "\n\nLhe aguardamos até lá! \n\nAtenciosamente,\nBarberSync System."
+                    "Olá, " + agendamento.getCliente().getNome().toUpperCase() + "!\n Seu agendamento com o barbeiro " + agendamento.getBarbeiro().getNome().toUpperCase() + " foi confirmado! Segue abaixo as informações detalhadas: \n\nData e hora de início: " + formatador.format(agendamento.getDataHoraInicio()) + "\nData e hora estimada de finalização: " + formatador.format(agendamento.getDataHoraFinal()) + "\n\nLhe aguardamos até lá! \n\nAtenciosamente,\nBarberSync System."
             );
             emailService.sendEmail(emailSucesso);
         }
@@ -131,10 +130,7 @@ public class AgendamentoService {
         }
 
         if (isClienteRestrito(usuarioAutenticado, agendamento)) {
-            Cliente clienteAutenticado = clienteRepository.findByUsuarioEmail(usuarioAutenticado.getUsername())
-                    .orElseThrow(() -> new UsernameNotFoundException("Perfil de cliente não encontrado."));
-
-            if (!agendamento.getCliente().getId().equals(clienteAutenticado.getId())) {
+            if (!agendamento.getCliente().getId().equals(usuarioAutenticado.getUsuarioId())) {
                 throw new ValidacaoException("ACESSO NEGADO: Você não pode cancelar o agendamento de outra pessoa.");
             }
 
@@ -175,24 +171,54 @@ public class AgendamentoService {
                 .orElseThrow(() -> new EntityNotFoundException("Agendamento não encontrado"));
     }
 
-    private Barbearia resolverBarbeariaDoAgendamento(com.barbersync.barbersync_api.model.Servico servico, com.barbersync.barbersync_api.model.Barbeiro barbeiro) {
+    private Barbearia resolverBarbeariaDoAgendamento(Servico servico, Usuario barbeiro) {
         UUID barbeariaId = BarbeariaContext.getBarbeariaId();
+        Barbearia barbearia;
+
         if (barbeariaId != null) {
-            Barbearia barbearia = barbeariaRepository.findById(barbeariaId)
+            barbearia = barbeariaRepository.findById(barbeariaId)
                     .orElseThrow(() -> new EntityNotFoundException("Barbearia não encontrada."));
 
             if (servico.getBarbearia() != null && !servico.getBarbearia().getId().equals(barbeariaId)) {
                 throw new ValidacaoException("O serviço selecionado não pertence à barbearia informada.");
             }
-
-            if (barbeiro.getUsuario() != null
-                    && !barbeariaUsuarioRepository.existsByBarbeariaIdAndUsuarioIdAndRoleAndAtivoTrue(barbeariaId, barbeiro.getUsuario().getId(), Roles.BARBEIRO)) {
-                throw new ValidacaoException("O barbeiro selecionado não está vinculado a esta barbearia.");
-            }
-
-            return barbearia;
+        } else {
+            barbearia = servico.getBarbearia();
         }
-        return servico.getBarbearia();
+
+        if (barbearia != null && barbeariaUsuarioRepository != null) {
+            boolean barbeiroVinculado = barbeariaUsuarioRepository.existsByBarbeariaIdAndUsuarioIdAndRoleInAndAtivoTrue(
+                    barbearia.getId(),
+                    barbeiro.getId(),
+                    ROLES_ATENDIMENTO
+            );
+            if (!barbeiroVinculado) {
+                throw new ValidacaoException("O barbeiro selecionado não possui vínculo ativo como barbeiro ou admin nesta barbearia.");
+            }
+        }
+
+        return barbearia;
+    }
+
+    private void garantirVinculoClienteNaBarbearia(Barbearia barbearia, Usuario cliente) {
+        if (barbearia == null || barbeariaUsuarioRepository == null) {
+            return;
+        }
+
+        var vinculoExistente = barbeariaUsuarioRepository.findByBarbeariaIdAndUsuarioId(barbearia.getId(), cliente.getId());
+        if (vinculoExistente.isPresent()) {
+            if (!Boolean.TRUE.equals(vinculoExistente.get().getAtivo())) {
+                throw new ValidacaoException("Cliente está inativo nesta barbearia.");
+            }
+            return;
+        }
+
+        BarbeariaUsuario novoVinculo = new BarbeariaUsuario();
+        novoVinculo.setBarbearia(barbearia);
+        novoVinculo.setUsuario(cliente);
+        novoVinculo.setRole(Roles.CLIENTE);
+        novoVinculo.setAtivo(true);
+        barbeariaUsuarioRepository.save(novoVinculo);
     }
 
     private boolean isClienteRestrito(UsuarioAutenticado usuarioAutenticado, Agendamento agendamento) {

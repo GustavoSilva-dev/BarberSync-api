@@ -54,10 +54,17 @@ public class UsuarioService {
             throw new ValidacaoException("Já existe um usuário cadastrado com este e-mail.");
         }
 
+        String cpfNormalizado = normalizarCampoOpcional(dados.cpf());
+        if (cpfNormalizado != null && usuariosRepository.existsByCpf(cpfNormalizado)) {
+            throw new ValidacaoException("Já existe um usuário cadastrado com este CPF.");
+        }
+
         Usuario usuario = new Usuario();
         usuario.setNome(dados.nome());
         usuario.setEmail(dados.email());
         usuario.setSenha(passwordEncoder.encode(dados.senha()));
+        usuario.setTelefone(normalizarCampoOpcional(dados.telefone()));
+        usuario.setCpf(cpfNormalizado);
         usuariosRepository.save(usuario);
 
         BarberSyncAdmin bsAdmin = new BarberSyncAdmin();
@@ -122,8 +129,29 @@ public class UsuarioService {
             usuario.setSenha(passwordEncoder.encode(dados.senha()));
         }
 
+        if (dados.telefone() != null) {
+            usuario.setTelefone(normalizarCampoOpcional(dados.telefone()));
+        }
+
+        if (dados.cpf() != null) {
+            String cpfNormalizado = normalizarCampoOpcional(dados.cpf());
+            if (cpfNormalizado != null
+                    && !cpfNormalizado.equals(usuario.getCpf())
+                    && usuariosRepository.existsByCpf(cpfNormalizado)) {
+                throw new ValidacaoException("Já existe um usuário cadastrado com este CPF.");
+            }
+            usuario.setCpf(cpfNormalizado);
+        }
+
         usuariosRepository.save(usuario);
         return montarRetorno(usuario);
+    }
+
+    private String normalizarCampoOpcional(String valor) {
+        if (valor == null || valor.isBlank()) {
+            return null;
+        }
+        return valor.trim();
     }
 
     @Transactional

@@ -1,49 +1,53 @@
 package com.barbersync.barbersync_api.services;
 
-import com.barbersync.barbersync_api.model.Agendamento;
-import com.barbersync.barbersync_api.services.validators.ValidadorAgendamento;
 import com.barbersync.barbersync_api.dto.agendamento.DadosCadastroAgendamento;
+import com.barbersync.barbersync_api.exception.ValidacaoException;
+import com.barbersync.barbersync_api.model.Agendamento;
+import com.barbersync.barbersync_api.model.Barbearia;
+import com.barbersync.barbersync_api.model.BarbeariaUsuario;
+import com.barbersync.barbersync_api.model.Servico;
+import com.barbersync.barbersync_api.model.Usuario;
+import com.barbersync.barbersync_api.model.enums.BsRole;
+import com.barbersync.barbersync_api.model.enums.Roles;
 import com.barbersync.barbersync_api.model.enums.StatusAgendamento;
 import com.barbersync.barbersync_api.repository.AgendamentoRepository;
-import com.barbersync.barbersync_api.model.Servico;
+import com.barbersync.barbersync_api.repository.BarbeariaUsuarioRepository;
 import com.barbersync.barbersync_api.repository.ServicoRepository;
-import com.barbersync.barbersync_api.model.Barbeiro;
-import com.barbersync.barbersync_api.model.Cliente;
-import com.barbersync.barbersync_api.model.Usuario;
-import com.barbersync.barbersync_api.model.enums.Roles;
-import com.barbersync.barbersync_api.model.enums.Status;
-import com.barbersync.barbersync_api.repository.BarbeiroRepository;
-import com.barbersync.barbersync_api.repository.ClienteRepository;
-import com.barbersync.barbersync_api.exception.ValidacaoException;
+import com.barbersync.barbersync_api.repository.UsuariosRepository;
+import com.barbersync.barbersync_api.security.UsuarioAutenticado;
+import com.barbersync.barbersync_api.services.validators.ValidadorAgendamento;
 import jakarta.persistence.EntityNotFoundException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
-import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.security.core.userdetails.UsernameNotFoundException;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class AgendamentoServiceTest {
 
     @Mock
-    private ClienteRepository clienteRepository;
-
-    @Mock
-    private BarbeiroRepository barbeiroRepository;
+    private UsuariosRepository usuariosRepository;
 
     @Mock
     private ServicoRepository servicoRepository;
@@ -52,23 +56,31 @@ class AgendamentoServiceTest {
     private AgendamentoRepository agendamentoRepository;
 
     @Mock
+    private BarbeariaUsuarioRepository barbeariaUsuarioRepository;
+
+    @Mock
     private List<ValidadorAgendamento> validadores;
 
     @InjectMocks
     private AgendamentoService service;
 
     @Test
-    @DisplayName("Deve validar e salvar um agendamento com o horário final calculado")
-    void validarDadosAgendamentoDeveSalvarAgendamentoValido() {
+    @DisplayName("Deve validar, criar vínculo automático de cliente e salvar agendamento válido")
+    void validarDadosAgendamentoDeveSalvarAgendamentoValidoECriarVinculoCliente() {
+        var barbearia = barbearia();
         var dados = dadosCadastro(LocalDateTime.of(2026, 9, 30, 13, 0));
-        var barbeiro = barbeiro();
-        var cliente = cliente();
-        var servico = servico(60);
+        var barbeiro = usuario(1L, "barbeiro@gmail.com");
+        var cliente = usuario(2L, "cliente@gmail.com");
+        var servico = servico(60, barbearia);
 
         when(validadores.stream()).thenReturn(List.<ValidadorAgendamento>of().stream());
-        when(barbeiroRepository.getReferenceById(1L)).thenReturn(barbeiro);
-        when(clienteRepository.getReferenceById(1L)).thenReturn(cliente);
+        when(usuariosRepository.getReferenceById(1L)).thenReturn(barbeiro);
+        when(usuariosRepository.getReferenceById(2L)).thenReturn(cliente);
         when(servicoRepository.getReferenceById(1L)).thenReturn(servico);
+        when(barbeariaUsuarioRepository.existsByBarbeariaIdAndUsuarioIdAndRoleInAndAtivoTrue(
+                eq(barbearia.getId()), eq(1L), any())).thenReturn(true);
+        when(barbeariaUsuarioRepository.findByBarbeariaIdAndUsuarioId(barbearia.getId(), 2L))
+                .thenReturn(Optional.empty());
         when(agendamentoRepository.save(any(Agendamento.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -80,6 +92,12 @@ class AgendamentoServiceTest {
         assertSame(barbeiro, resultado.getBarbeiro());
         assertSame(cliente, resultado.getCliente());
         assertSame(servico, resultado.getServico());
+
+        ArgumentCaptor<BarbeariaUsuario> vinculoCaptor = ArgumentCaptor.forClass(BarbeariaUsuario.class);
+        verify(barbeariaUsuarioRepository).save(vinculoCaptor.capture());
+        assertEquals(Roles.CLIENTE, vinculoCaptor.getValue().getRole());
+        assertTrue(vinculoCaptor.getValue().getAtivo());
+        assertSame(cliente, vinculoCaptor.getValue().getUsuario());
         verify(agendamentoRepository).save(resultado);
     }
 
@@ -98,7 +116,7 @@ class AgendamentoServiceTest {
 
         assertSame(erro, excecao);
         verify(validador).validarAgendamento(dados);
-        verifyNoInteractions(barbeiroRepository, clienteRepository, servicoRepository, agendamentoRepository);
+        verifyNoInteractions(usuariosRepository, servicoRepository, agendamentoRepository, barbeariaUsuarioRepository);
     }
 
     @Test
@@ -142,7 +160,7 @@ class AgendamentoServiceTest {
     @DisplayName("Deve cancelar agendamento de administrador")
     void cancelarAgendamentoDevePermitirAdministrador() {
         var agendamento = agendamento(StatusAgendamento.AGENDADO);
-        var administrador = usuario(Roles.ADMIN);
+        var administrador = autenticado(usuario(99L, "admin@gmail.com"), Roles.ADMIN, agendamento.getBarbearia().getId());
         when(agendamentoRepository.findById(1L)).thenReturn(Optional.of(agendamento));
 
         var resultado = service.cancelarAgendamento(1L, administrador);
@@ -150,7 +168,6 @@ class AgendamentoServiceTest {
         assertSame(agendamento, resultado);
         assertEquals(StatusAgendamento.CANCELADO, agendamento.getStatusAgendamento());
         verify(agendamentoRepository).save(agendamento);
-        verifyNoInteractions(clienteRepository);
     }
 
     @Test
@@ -158,13 +175,11 @@ class AgendamentoServiceTest {
     void cancelarAgendamentoDevePermitirClienteAssociado() {
         var agendamento = agendamento(StatusAgendamento.AGENDADO);
         agendamento.setDataHoraInicio(LocalDateTime.now().plusHours(2));
-        var cliente = cliente();
-        var usuarioCliente = cliente.getUsuario();
+        var clienteAutenticado = autenticado(agendamento.getCliente(), Roles.CLIENTE, agendamento.getBarbearia().getId());
 
         when(agendamentoRepository.findById(1L)).thenReturn(Optional.of(agendamento));
-        when(clienteRepository.findByUsuarioEmail(usuarioCliente.getEmail())).thenReturn(Optional.of(cliente));
 
-        var resultado = service.cancelarAgendamento(1L, usuarioCliente);
+        var resultado = service.cancelarAgendamento(1L, clienteAutenticado);
 
         assertSame(agendamento, resultado);
         assertEquals(StatusAgendamento.CANCELADO, agendamento.getStatusAgendamento());
@@ -177,7 +192,7 @@ class AgendamentoServiceTest {
         when(agendamentoRepository.findById(1L)).thenReturn(Optional.empty());
 
         assertThrows(EntityNotFoundException.class,
-                () -> service.cancelarAgendamento(1L, usuario(Roles.ADMIN)));
+                () -> service.cancelarAgendamento(1L, autenticado(usuario(99L, "admin@gmail.com"), Roles.ADMIN, UUID.randomUUID())));
 
         verify(agendamentoRepository, never()).save(any());
     }
@@ -189,23 +204,9 @@ class AgendamentoServiceTest {
         when(agendamentoRepository.findById(1L)).thenReturn(Optional.of(agendamento));
 
         var excecao = assertThrows(ValidacaoException.class,
-                () -> service.cancelarAgendamento(1L, usuario(Roles.ADMIN)));
+                () -> service.cancelarAgendamento(1L, autenticado(usuario(99L, "admin@gmail.com"), Roles.ADMIN, agendamento.getBarbearia().getId())));
 
         assertEquals("Agendamento não pode ser cancelado pois já está concluído.", excecao.getMessage());
-        verify(agendamentoRepository, never()).save(any());
-    }
-
-    @Test
-    @DisplayName("Deve rejeitar cancelamento quando o perfil do cliente não existe")
-    void cancelarAgendamentoDeveFalharQuandoPerfilNaoEncontrado() {
-        var agendamento = agendamento(StatusAgendamento.AGENDADO);
-        var usuarioCliente = usuario(Roles.CLIENTE);
-        when(agendamentoRepository.findById(1L)).thenReturn(Optional.of(agendamento));
-        when(clienteRepository.findByUsuarioEmail(usuarioCliente.getEmail())).thenReturn(Optional.empty());
-
-        assertThrows(UsernameNotFoundException.class,
-                () -> service.cancelarAgendamento(1L, usuarioCliente));
-
         verify(agendamentoRepository, never()).save(any());
     }
 
@@ -213,13 +214,11 @@ class AgendamentoServiceTest {
     @DisplayName("Deve rejeitar cancelamento de agendamento de outro cliente")
     void cancelarAgendamentoDeveFalharQuandoClienteNaoAssociado() {
         var agendamento = agendamento(StatusAgendamento.AGENDADO);
-        var outroCliente = new Cliente(2L, "11988887777", Status.ATIVO, usuario(Roles.CLIENTE));
+        var outroCliente = autenticado(usuario(55L, "outro@gmail.com"), Roles.CLIENTE, agendamento.getBarbearia().getId());
         when(agendamentoRepository.findById(1L)).thenReturn(Optional.of(agendamento));
-        when(clienteRepository.findByUsuarioEmail(outroCliente.getUsuario().getEmail()))
-                .thenReturn(Optional.of(outroCliente));
 
         var excecao = assertThrows(ValidacaoException.class,
-                () -> service.cancelarAgendamento(1L, outroCliente.getUsuario()));
+                () -> service.cancelarAgendamento(1L, outroCliente));
 
         assertEquals("ACESSO NEGADO: Você não pode cancelar o agendamento de outra pessoa.", excecao.getMessage());
         verify(agendamentoRepository, never()).save(any());
@@ -230,12 +229,11 @@ class AgendamentoServiceTest {
     void cancelarAgendamentoDeveFalharSemAntecedencia() {
         var agendamento = agendamento(StatusAgendamento.AGENDADO);
         agendamento.setDataHoraInicio(LocalDateTime.now().plusMinutes(10));
-        var cliente = cliente();
+        var clienteAutenticado = autenticado(agendamento.getCliente(), Roles.CLIENTE, agendamento.getBarbearia().getId());
         when(agendamentoRepository.findById(1L)).thenReturn(Optional.of(agendamento));
-        when(clienteRepository.findByUsuarioEmail(cliente.getUsuario().getEmail())).thenReturn(Optional.of(cliente));
 
         var excecao = assertThrows(ValidacaoException.class,
-                () -> service.cancelarAgendamento(1L, cliente.getUsuario()));
+                () -> service.cancelarAgendamento(1L, clienteAutenticado));
 
         assertEquals("PRAZO DE CANCELAMENTO EXPIRADO: Apenas agendamentos com mais de 30 minutos de antecedência podem ser cancelados. Contate a barbearia diretamente.", excecao.getMessage());
         verify(agendamentoRepository, never()).save(any());
@@ -277,35 +275,40 @@ class AgendamentoServiceTest {
     }
 
     private DadosCadastroAgendamento dadosCadastro(LocalDateTime dataHoraInicio) {
-        return new DadosCadastroAgendamento(dataHoraInicio, 1L, 1L, 1L);
+        return new DadosCadastroAgendamento(dataHoraInicio, 1L, 2L, 1L);
+    }
+
+    private Barbearia barbearia() {
+        var barbearia = new Barbearia();
+        barbearia.setId(UUID.randomUUID());
+        barbearia.setTempoAntecedenciaCancelamento(30);
+        return barbearia;
     }
 
     private Agendamento agendamento(StatusAgendamento status) {
+        var barbearia = barbearia();
         return new Agendamento(
                 1L,
                 LocalDateTime.now().plusHours(2),
                 LocalDateTime.now().plusHours(3),
                 status,
-                barbeiro(),
-                cliente(),
-                servico(60)
+                usuario(1L, "barbeiro@gmail.com"),
+                usuario(2L, "cliente@gmail.com"),
+                servico(60, barbearia),
+                barbearia
         );
     }
 
-    private Cliente cliente() {
-        return new Cliente(1L, "11999992222", Status.ATIVO, usuario(Roles.CLIENTE));
-    }
-
-    private Barbeiro barbeiro() {
-        return new Barbeiro(1L, usuario(Roles.BARBEIRO), "55599900011", "11999992222", Status.ATIVO);
-    }
-
-    private Servico servico(int duracaoEmMinutos) {
+    private Servico servico(int duracaoEmMinutos, Barbearia barbearia) {
         return new Servico(1L, "Corte de Barba", "Corte de qualquer tipo diverso de barba",
-                BigDecimal.valueOf(34.99), duracaoEmMinutos, true);
+                BigDecimal.valueOf(34.99), duracaoEmMinutos, true, barbearia);
     }
 
-    private Usuario usuario(Roles role) {
-        return new Usuario(1L, "Gerson", "senhateste", "email-" + role.name().toLowerCase() + "@gmail.com", role);
+    private Usuario usuario(Long id, String email) {
+        return new Usuario(id, "Gerson", "senhateste", email, "11999992222", null);
+    }
+
+    private UsuarioAutenticado autenticado(Usuario usuario, Roles role, UUID barbeariaId) {
+        return new UsuarioAutenticado(usuario, BsRole.USER, barbeariaId, role);
     }
 }

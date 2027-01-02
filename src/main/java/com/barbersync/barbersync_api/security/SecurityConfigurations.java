@@ -56,7 +56,7 @@ public class SecurityConfigurations {
                     .requestMatchers(HttpMethod.DELETE, "/barbearias/*").hasAuthority("BS_ADMIN")
                     .requestMatchers(HttpMethod.GET, "/barbearias/**").permitAll()
                     .requestMatchers(HttpMethod.POST, "/agendamentos/admin-side").hasAnyAuthority("BS_ADMIN", "ADMIN", "BARBEIRO")
-                    .requestMatchers(HttpMethod.POST, "/agendamentos/client-side").hasAuthority("CLIENTE")
+                    .requestMatchers(HttpMethod.POST, "/agendamentos/client-side").authenticated()
                     .requestMatchers(HttpMethod.PATCH, "/agendamentos/concluir/**").hasAnyAuthority("BS_ADMIN", "ADMIN", "BARBEIRO", "CLIENTE")
                     .requestMatchers(HttpMethod.PATCH, "/agendamentos/cancelar/**").hasAnyAuthority("BS_ADMIN", "ADMIN", "BARBEIRO", "CLIENTE")
                     .requestMatchers(HttpMethod.DELETE, "/agendamentos/**").hasAnyAuthority("BS_ADMIN", "ADMIN", "BARBEIRO")
