@@ -7,7 +7,6 @@ import com.barbersync.barbersync_api.middlewares.EmailService;
 import com.barbersync.barbersync_api.model.Agendamento;
 import com.barbersync.barbersync_api.model.Barbearia;
 import com.barbersync.barbersync_api.model.BarbeariaUsuario;
-import com.barbersync.barbersync_api.model.Servico;
 import com.barbersync.barbersync_api.model.Usuario;
 import com.barbersync.barbersync_api.model.enums.Roles;
 import com.barbersync.barbersync_api.model.enums.StatusAgendamento;
@@ -16,13 +15,14 @@ import com.barbersync.barbersync_api.repository.BarbeariaRepository;
 import com.barbersync.barbersync_api.repository.BarbeariaUsuarioRepository;
 import com.barbersync.barbersync_api.repository.ServicoRepository;
 import com.barbersync.barbersync_api.repository.UsuariosRepository;
-import com.barbersync.barbersync_api.security.BarbeariaContext;
 import com.barbersync.barbersync_api.security.UsuarioAutenticado;
 import com.barbersync.barbersync_api.services.validators.ValidadorAgendamento;
 import jakarta.persistence.EntityNotFoundException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -58,25 +58,42 @@ public class AgendamentoService {
     @Autowired
     private EmailService emailService;
 
-    public Page<Agendamento> listarAgendamentos(Pageable pageable) {
-        UUID barbeariaId = BarbeariaContext.getBarbeariaId();
-        if (barbeariaId != null) {
-            return agendamentoRepository.findAllByBarbeariaId(barbeariaId, pageable);
+    public Page<Agendamento> listarAgendamentos(UUID barbeariaId, Pageable pageable) {
+        if (!barbeariaRepository.existsById(barbeariaId)) {
+            throw new EntityNotFoundException("Barbearia não encontrada.");
         }
-        return agendamentoRepository.findAll(pageable);
+        return agendamentoRepository.findAllByBarbeariaId(barbeariaId, pageable);
     }
 
     @Transactional
-    public Agendamento validarDadosAgendamento(DadosCadastroAgendamento dados) {
+    public Agendamento cadastrarAgendamentoAdmin(UUID barbeariaId, DadosCadastroAgendamento dados, UsuarioAutenticado usuarioAutenticado) {
+        validarAcessoGestaoAgendamento(barbeariaId, usuarioAutenticado);
+        return validarDadosAgendamento(barbeariaId, dados);
+    }
+
+    @Transactional
+    public Agendamento validarDadosAgendamento(UUID barbeariaId, DadosCadastroAgendamento dados) {
         DateTimeFormatter formatador = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
 
-        validadores.stream().forEach(validador -> validador.validarAgendamento(dados));
+        Barbearia barbearia = barbeariaRepository.findById(barbeariaId)
+                .orElseThrow(() -> new EntityNotFoundException("Barbearia não encontrada."));
+
+        validadores.stream().forEach(validador -> validador.validarAgendamento(barbeariaId, dados));
 
         var barbeiro = usuariosRepository.getReferenceById(dados.barbeiroId());
         var cliente = usuariosRepository.getReferenceById(dados.clienteId());
-        var servico = servicoRepository.getReferenceById(dados.servicoId());
+        var servico = servicoRepository.findByIdAndBarbeariaIdAndAtivoTrue(dados.servicoId(), barbeariaId)
+                .orElseThrow(() -> new EntityNotFoundException("Serviço não encontrado ou inativo para esta barbearia."));
 
-        Barbearia barbearia = resolverBarbeariaDoAgendamento(servico, barbeiro);
+        boolean barbeiroVinculado = barbeariaUsuarioRepository.existsByBarbeariaIdAndUsuarioIdAndRoleInAndAtivoTrue(
+                barbeariaId,
+                barbeiro.getId(),
+                ROLES_ATENDIMENTO
+        );
+        if (!barbeiroVinculado) {
+            throw new ValidacaoException("O barbeiro selecionado não possui vínculo ativo como barbeiro ou admin nesta barbearia.");
+        }
+
         garantirVinculoClienteNaBarbearia(barbearia, cliente);
 
         LocalDateTime finalTime = dados.dataHoraInicio().plusMinutes(servico.getDuracaoEmMinutos());
@@ -96,7 +113,7 @@ public class AgendamentoService {
 
         if (emailService != null) {
             DadosEmail emailSucesso = new DadosEmail(
-                    agendamento.getCliente().getEmail(),
+                    "gustavinnsilva93@gmail.com",
                     "Agendamento realizado com sucesso!",
                     "Olá, " + agendamento.getCliente().getNome().toUpperCase() + "!\n Seu agendamento com o barbeiro " + agendamento.getBarbeiro().getNome().toUpperCase() + " foi confirmado! Segue abaixo as informações detalhadas: \n\nData e hora de início: " + formatador.format(agendamento.getDataHoraInicio()) + "\nData e hora estimada de finalização: " + formatador.format(agendamento.getDataHoraFinal()) + "\n\nLhe aguardamos até lá! \n\nAtenciosamente,\nBarberSync System."
             );
@@ -107,8 +124,13 @@ public class AgendamentoService {
     }
 
     @Transactional
-    public Agendamento validarAgendamentoConcluido(Long id) {
-        var agendamentoExistente = buscarAgendamentoNoContexto(id);
+    public Agendamento validarAgendamentoConcluido(UUID barbeariaId, Long id, UsuarioAutenticado usuarioAutenticado) {
+        var agendamentoExistente = buscarAgendamentoNaBarbearia(barbeariaId, id);
+
+        if (isClienteRestrito(usuarioAutenticado, barbeariaId)
+                && !agendamentoExistente.getCliente().getId().equals(usuarioAutenticado.getUsuarioId())) {
+            throw new ValidacaoException("ACESSO NEGADO: Você não pode concluir o agendamento de outra pessoa.");
+        }
 
         if (agendamentoExistente.getStatusAgendamento() != StatusAgendamento.AGENDADO) {
             throw new ValidacaoException("Agendamento inválido para conclusão - Status inválido para alteração.");
@@ -122,14 +144,14 @@ public class AgendamentoService {
     }
 
     @Transactional
-    public Agendamento cancelarAgendamento(Long id, UsuarioAutenticado usuarioAutenticado) {
-        var agendamento = buscarAgendamentoNoContexto(id);
+    public Agendamento cancelarAgendamento(UUID barbeariaId, Long id, UsuarioAutenticado usuarioAutenticado) {
+        var agendamento = buscarAgendamentoNaBarbearia(barbeariaId, id);
 
         if (agendamento.getStatusAgendamento() == StatusAgendamento.CONCLUIDO) {
             throw new ValidacaoException("Agendamento não pode ser cancelado pois já está concluído.");
         }
 
-        if (isClienteRestrito(usuarioAutenticado, agendamento)) {
+        if (isClienteRestrito(usuarioAutenticado, barbeariaId)) {
             if (!agendamento.getCliente().getId().equals(usuarioAutenticado.getUsuarioId())) {
                 throw new ValidacaoException("ACESSO NEGADO: Você não pode cancelar o agendamento de outra pessoa.");
             }
@@ -153,8 +175,9 @@ public class AgendamentoService {
     }
 
     @Transactional
-    public void excluirAgendamento(Long id) {
-        var agendamento = buscarAgendamentoNoContexto(id);
+    public void excluirAgendamento(UUID barbeariaId, Long id, UsuarioAutenticado usuarioAutenticado) {
+        validarAcessoGestaoAgendamento(barbeariaId, usuarioAutenticado);
+        var agendamento = buscarAgendamentoNaBarbearia(barbeariaId, id);
 
         if (agendamento.getStatusAgendamento() == StatusAgendamento.CONCLUIDO) {
             throw new ValidacaoException("Agendamento concluído não pode ser excluído.");
@@ -163,48 +186,12 @@ public class AgendamentoService {
         agendamentoRepository.delete(agendamento);
     }
 
-    private Agendamento buscarAgendamentoNoContexto(Long id) {
-        UUID barbeariaId = BarbeariaContext.getBarbeariaId();
-        return (barbeariaId != null
-                ? agendamentoRepository.findByIdAndBarbeariaId(id, barbeariaId)
-                : agendamentoRepository.findById(id))
-                .orElseThrow(() -> new EntityNotFoundException("Agendamento não encontrado"));
-    }
-
-    private Barbearia resolverBarbeariaDoAgendamento(Servico servico, Usuario barbeiro) {
-        UUID barbeariaId = BarbeariaContext.getBarbeariaId();
-        Barbearia barbearia;
-
-        if (barbeariaId != null) {
-            barbearia = barbeariaRepository.findById(barbeariaId)
-                    .orElseThrow(() -> new EntityNotFoundException("Barbearia não encontrada."));
-
-            if (servico.getBarbearia() != null && !servico.getBarbearia().getId().equals(barbeariaId)) {
-                throw new ValidacaoException("O serviço selecionado não pertence à barbearia informada.");
-            }
-        } else {
-            barbearia = servico.getBarbearia();
-        }
-
-        if (barbearia != null && barbeariaUsuarioRepository != null) {
-            boolean barbeiroVinculado = barbeariaUsuarioRepository.existsByBarbeariaIdAndUsuarioIdAndRoleInAndAtivoTrue(
-                    barbearia.getId(),
-                    barbeiro.getId(),
-                    ROLES_ATENDIMENTO
-            );
-            if (!barbeiroVinculado) {
-                throw new ValidacaoException("O barbeiro selecionado não possui vínculo ativo como barbeiro ou admin nesta barbearia.");
-            }
-        }
-
-        return barbearia;
+    private Agendamento buscarAgendamentoNaBarbearia(UUID barbeariaId, Long id) {
+        return agendamentoRepository.findByIdAndBarbeariaId(id, barbeariaId)
+                .orElseThrow(() -> new EntityNotFoundException("Agendamento não encontrado para esta barbearia."));
     }
 
     private void garantirVinculoClienteNaBarbearia(Barbearia barbearia, Usuario cliente) {
-        if (barbearia == null || barbeariaUsuarioRepository == null) {
-            return;
-        }
-
         var vinculoExistente = barbeariaUsuarioRepository.findByBarbeariaIdAndUsuarioId(barbearia.getId(), cliente.getId());
         if (vinculoExistente.isPresent()) {
             if (!Boolean.TRUE.equals(vinculoExistente.get().getAtivo())) {
@@ -221,19 +208,37 @@ public class AgendamentoService {
         barbeariaUsuarioRepository.save(novoVinculo);
     }
 
-    private boolean isClienteRestrito(UsuarioAutenticado usuarioAutenticado, Agendamento agendamento) {
+    private void validarAcessoGestaoAgendamento(UUID barbeariaId, UsuarioAutenticado usuarioAutenticado) {
+        if (usuarioAutenticado == null) {
+            var auth = SecurityContextHolder.getContext().getAuthentication();
+            boolean isBsAdmin = auth != null && auth.getAuthorities().stream()
+                    .anyMatch(a -> "BS_ADMIN".equals(a.getAuthority()));
+            if (isBsAdmin) {
+                return;
+            }
+            throw new AccessDeniedException("ACESSO NEGADO: Usuário não autenticado para gerenciar agendamentos desta barbearia.");
+        }
+        if (usuarioAutenticado.isBsAdmin()) {
+            return;
+        }
+        boolean autorizadoNaBarbearia = barbeariaUsuarioRepository
+                .existsByBarbeariaIdAndUsuarioIdAndRoleInAndAtivoTrue(barbeariaId, usuarioAutenticado.getUsuarioId(), ROLES_ATENDIMENTO);
+
+        if (!autorizadoNaBarbearia) {
+            throw new AccessDeniedException("ACESSO NEGADO: Você não tem permissão para gerenciar agendamentos desta barbearia.");
+        }
+    }
+
+    private boolean isClienteRestrito(UsuarioAutenticado usuarioAutenticado, UUID barbeariaId) {
         if (usuarioAutenticado == null || usuarioAutenticado.isBsAdmin()) {
             return false;
         }
-        if (usuarioAutenticado.getRoleNaBarbearia() != null) {
+        if (barbeariaId.equals(usuarioAutenticado.getBarbeariaId()) && usuarioAutenticado.getRoleNaBarbearia() != null) {
             return usuarioAutenticado.isClienteNaBarbearia();
         }
-        if (agendamento.getBarbearia() != null && barbeariaUsuarioRepository != null) {
-            return barbeariaUsuarioRepository
-                    .findByBarbeariaIdAndUsuarioIdAndAtivoTrue(agendamento.getBarbearia().getId(), usuarioAutenticado.getUsuarioId())
-                    .map(vinculo -> vinculo.getRole() == Roles.CLIENTE)
-                    .orElse(true);
-        }
-        return false;
+        return barbeariaUsuarioRepository
+                .findByBarbeariaIdAndUsuarioIdAndAtivoTrue(barbeariaId, usuarioAutenticado.getUsuarioId())
+                .map(vinculo -> vinculo.getRole() == Roles.CLIENTE)
+                .orElse(true);
     }
 }

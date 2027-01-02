@@ -41,6 +41,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureJsonTesters
 class AgendamentoControllerTest {
 
+    private static final UUID BARBEARIA_ID = UUID.fromString("11111111-1111-1111-1111-111111111111");
+
     @MockitoBean
     private AgendamentoRepository agendamentoRepository;
 
@@ -60,9 +62,10 @@ class AgendamentoControllerTest {
     @DisplayName("Deve retornar status 201 ao criar agendamento válido")
     @WithMockUser(authorities = "ADMIN")
     void criarAgendamentoStatus201() throws Exception {
-        when(agendamentoService.validarDadosAgendamento(any())).thenReturn(agendamento(StatusAgendamento.AGENDADO));
+        when(agendamentoService.cadastrarAgendamentoAdmin(eq(BARBEARIA_ID), any(), isNull()))
+                .thenReturn(agendamento(StatusAgendamento.AGENDADO));
 
-        mockMvc.perform(post("/agendamentos/admin-side")
+        mockMvc.perform(post("/barbearias/{barbeariaId}/agendamentos/admin-side", BARBEARIA_ID)
                 .content(jsonCadastroAgendamento())
                 .contentType(MediaType.APPLICATION_JSON)
         ).andExpect(status().isCreated());
@@ -72,10 +75,10 @@ class AgendamentoControllerTest {
     @DisplayName("Deve retornar status 200 ao concluir um agendamento")
     @WithMockUser(authorities = "ADMIN")
     void concluirAgendamentoStatus200() throws Exception {
-        when(agendamentoService.validarAgendamentoConcluido(1L))
+        when(agendamentoService.validarAgendamentoConcluido(eq(BARBEARIA_ID), eq(1L), isNull()))
                 .thenReturn(agendamento(StatusAgendamento.CONCLUIDO));
 
-        mockMvc.perform(patch("/agendamentos/concluir/1"))
+        mockMvc.perform(patch("/barbearias/{barbeariaId}/agendamentos/concluir/1", BARBEARIA_ID))
                 .andExpect(status().isOk());
     }
 
@@ -83,10 +86,10 @@ class AgendamentoControllerTest {
     @DisplayName("Deve retornar status 200 ao cancelar um agendamento")
     @WithMockUser(authorities = "ADMIN")
     void cancelarAgendamentoStatus200() throws Exception {
-        when(agendamentoService.cancelarAgendamento(eq(1L), isNull()))
+        when(agendamentoService.cancelarAgendamento(eq(BARBEARIA_ID), eq(1L), isNull()))
                 .thenReturn(agendamento(StatusAgendamento.CANCELADO));
 
-        mockMvc.perform(patch("/agendamentos/cancelar/1"))
+        mockMvc.perform(patch("/barbearias/{barbeariaId}/agendamentos/cancelar/1", BARBEARIA_ID))
                 .andExpect(status().isOk());
     }
 
@@ -94,7 +97,7 @@ class AgendamentoControllerTest {
     @DisplayName("Deve retornar status 204 ao excluir um agendamento")
     @WithMockUser(authorities = "ADMIN")
     void excluirAgendamentoStatus204() throws Exception {
-        mockMvc.perform(delete("/agendamentos/1"))
+        mockMvc.perform(delete("/barbearias/{barbeariaId}/agendamentos/1", BARBEARIA_ID))
                 .andExpect(status().isNoContent());
     }
 
@@ -102,10 +105,10 @@ class AgendamentoControllerTest {
     @DisplayName("Deve retornar status 400 ao dar erro de validação genérica")
     @WithMockUser(authorities = "ADMIN")
     void criarAgendamentoComBarbeiroInativoStatus400() throws Exception {
-        when(agendamentoService.validarDadosAgendamento(any()))
+        when(agendamentoService.cadastrarAgendamentoAdmin(eq(BARBEARIA_ID), any(), isNull()))
                 .thenThrow(new ValidacaoException("O usuário selecionado não possui vínculo ativo como barbeiro ou admin nesta barbearia."));
 
-        mockMvc.perform(post("/agendamentos/admin-side")
+        mockMvc.perform(post("/barbearias/{barbeariaId}/agendamentos/admin-side", BARBEARIA_ID)
                         .content(jsonCadastroAgendamento())
                         .contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isBadRequest());
@@ -124,7 +127,7 @@ class AgendamentoControllerTest {
 
     private Agendamento agendamento(StatusAgendamento status) {
         var barbearia = new Barbearia();
-        barbearia.setId(UUID.randomUUID());
+        barbearia.setId(BARBEARIA_ID);
         var barbeiro = new Usuario(1L, "Carlos", "senhateste", "barbeiro@gmail.com", "11999992222", "55599900011");
         var cliente = new Usuario(2L, "Gerson", "senhateste", "cliente@gmail.com", "11999993333", null);
         var servico = new Servico(1L, "Corte de Barba", "Corte de qualquer tipo diverso de barba",

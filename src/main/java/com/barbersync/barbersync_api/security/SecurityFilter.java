@@ -47,18 +47,25 @@ public class SecurityFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) throws ServletException, IOException {
         try {
-            UUID barbeariaId = null;
+            UUID barbeariaIdHeader = null;
             String barbeariaHeader = request.getHeader(BarbeariaContext.HEADER_BARBEARIA_ID);
             if (barbeariaHeader != null && !barbeariaHeader.isBlank()) {
                 try {
-                    barbeariaId = UUID.fromString(barbeariaHeader.trim());
+                    barbeariaIdHeader = UUID.fromString(barbeariaHeader.trim());
                 } catch (IllegalArgumentException ex) {
                     escreverErro(response, HttpStatus.BAD_REQUEST, "Header X-Barbearia-Id inválido.");
                     return;
                 }
-            } else {
-                barbeariaId = extrairBarbeariaIdDoPath(request.getRequestURI());
             }
+
+            UUID barbeariaIdPath = extrairBarbeariaIdDoPath(request.getRequestURI());
+
+            if (barbeariaIdHeader != null && barbeariaIdPath != null && !barbeariaIdHeader.equals(barbeariaIdPath)) {
+                escreverErro(response, HttpStatus.BAD_REQUEST, "Header X-Barbearia-Id diverge da barbearia informada na URL.");
+                return;
+            }
+
+            UUID barbeariaId = barbeariaIdPath != null ? barbeariaIdPath : barbeariaIdHeader;
 
             if (barbeariaId != null) {
                 BarbeariaContext.setBarbeariaId(barbeariaId);

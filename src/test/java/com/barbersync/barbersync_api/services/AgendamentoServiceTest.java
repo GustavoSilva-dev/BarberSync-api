@@ -11,6 +11,7 @@ import com.barbersync.barbersync_api.model.enums.BsRole;
 import com.barbersync.barbersync_api.model.enums.Roles;
 import com.barbersync.barbersync_api.model.enums.StatusAgendamento;
 import com.barbersync.barbersync_api.repository.AgendamentoRepository;
+import com.barbersync.barbersync_api.repository.BarbeariaRepository;
 import com.barbersync.barbersync_api.repository.BarbeariaUsuarioRepository;
 import com.barbersync.barbersync_api.repository.ServicoRepository;
 import com.barbersync.barbersync_api.repository.UsuariosRepository;
@@ -56,6 +57,9 @@ class AgendamentoServiceTest {
     private AgendamentoRepository agendamentoRepository;
 
     @Mock
+    private BarbeariaRepository barbeariaRepository;
+
+    @Mock
     private BarbeariaUsuarioRepository barbeariaUsuarioRepository;
 
     @Mock
@@ -73,10 +77,11 @@ class AgendamentoServiceTest {
         var cliente = usuario(2L, "cliente@gmail.com");
         var servico = servico(60, barbearia);
 
+        when(barbeariaRepository.findById(barbearia.getId())).thenReturn(Optional.of(barbearia));
         when(validadores.stream()).thenReturn(List.<ValidadorAgendamento>of().stream());
         when(usuariosRepository.getReferenceById(1L)).thenReturn(barbeiro);
         when(usuariosRepository.getReferenceById(2L)).thenReturn(cliente);
-        when(servicoRepository.getReferenceById(1L)).thenReturn(servico);
+        when(servicoRepository.findByIdAndBarbeariaIdAndAtivoTrue(1L, barbearia.getId())).thenReturn(Optional.of(servico));
         when(barbeariaUsuarioRepository.existsByBarbeariaIdAndUsuarioIdAndRoleInAndAtivoTrue(
                 eq(barbearia.getId()), eq(1L), any())).thenReturn(true);
         when(barbeariaUsuarioRepository.findByBarbeariaIdAndUsuarioId(barbearia.getId(), 2L))
@@ -84,7 +89,7 @@ class AgendamentoServiceTest {
         when(agendamentoRepository.save(any(Agendamento.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
-        var resultado = service.validarDadosAgendamento(dados);
+        var resultado = service.validarDadosAgendamento(barbearia.getId(), dados);
 
         assertEquals(dados.dataHoraInicio(), resultado.getDataHoraInicio());
         assertEquals(LocalDateTime.of(2026, 9, 30, 14, 0), resultado.getDataHoraFinal());
@@ -104,18 +109,20 @@ class AgendamentoServiceTest {
     @Test
     @DisplayName("Deve interromper a criação quando um validador rejeitar os dados")
     void validarDadosAgendamentoDevePropagarFalhaDoValidador() {
+        var barbearia = barbearia();
         var dados = dadosCadastro(LocalDateTime.of(2026, 9, 30, 13, 0));
         var erro = new ValidacaoException("Conflito de horários identificado");
         var validador = org.mockito.Mockito.mock(ValidadorAgendamento.class);
 
+        when(barbeariaRepository.findById(barbearia.getId())).thenReturn(Optional.of(barbearia));
         when(validadores.stream()).thenReturn(List.of(validador).stream());
-        doThrow(erro).when(validador).validarAgendamento(dados);
+        doThrow(erro).when(validador).validarAgendamento(barbearia.getId(), dados);
 
         var excecao = assertThrows(ValidacaoException.class,
-                () -> service.validarDadosAgendamento(dados));
+                () -> service.validarDadosAgendamento(barbearia.getId(), dados));
 
         assertSame(erro, excecao);
-        verify(validador).validarAgendamento(dados);
+        verify(validador).validarAgendamento(barbearia.getId(), dados);
         verifyNoInteractions(usuariosRepository, servicoRepository, agendamentoRepository, barbeariaUsuarioRepository);
     }
 
@@ -123,22 +130,41 @@ class AgendamentoServiceTest {
     @DisplayName("Deve concluir um agendamento que está agendado")
     void validarAgendamentoConcluidoDeveAlterarStatus() {
         var agendamento = agendamento(StatusAgendamento.AGENDADO);
-        when(agendamentoRepository.findById(1L)).thenReturn(Optional.of(agendamento));
+        var barbeariaId = agendamento.getBarbearia().getId();
+        var clienteAutenticado = autenticado(agendamento.getCliente(), Roles.CLIENTE, barbeariaId);
+        when(agendamentoRepository.findByIdAndBarbeariaId(1L, barbeariaId)).thenReturn(Optional.of(agendamento));
         when(agendamentoRepository.save(agendamento)).thenReturn(agendamento);
 
-        var resultado = service.validarAgendamentoConcluido(1L);
+        var resultado = service.validarAgendamentoConcluido(barbeariaId, 1L, clienteAutenticado);
 
         assertEquals(StatusAgendamento.CONCLUIDO, resultado.getStatusAgendamento());
         verify(agendamentoRepository).save(agendamento);
     }
 
     @Test
+    @DisplayName("Deve rejeitar conclusão de agendamento de outro cliente")
+    void validarAgendamentoConcluidoDeveFalharQuandoClienteNaoAssociado() {
+        var agendamento = agendamento(StatusAgendamento.AGENDADO);
+        var barbeariaId = agendamento.getBarbearia().getId();
+        var outroCliente = autenticado(usuario(55L, "outro@gmail.com"), Roles.CLIENTE, barbeariaId);
+        when(agendamentoRepository.findByIdAndBarbeariaId(1L, barbeariaId)).thenReturn(Optional.of(agendamento));
+
+        var excecao = assertThrows(ValidacaoException.class,
+                () -> service.validarAgendamentoConcluido(barbeariaId, 1L, outroCliente));
+
+        assertEquals("ACESSO NEGADO: Você não pode concluir o agendamento de outra pessoa.", excecao.getMessage());
+        verify(agendamentoRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("Deve rejeitar conclusão de agendamento inexistente")
     void validarAgendamentoConcluidoDeveFalharQuandoNaoEncontrado() {
-        when(agendamentoRepository.findById(1L)).thenReturn(Optional.empty());
+        var barbeariaId = UUID.randomUUID();
+        var admin = autenticado(usuario(99L, "admin@gmail.com"), Roles.ADMIN, barbeariaId);
+        when(agendamentoRepository.findByIdAndBarbeariaId(1L, barbeariaId)).thenReturn(Optional.empty());
 
         assertThrows(EntityNotFoundException.class,
-                () -> service.validarAgendamentoConcluido(1L));
+                () -> service.validarAgendamentoConcluido(barbeariaId, 1L, admin));
 
         verify(agendamentoRepository, never()).save(any());
     }
@@ -147,10 +173,12 @@ class AgendamentoServiceTest {
     @DisplayName("Deve rejeitar conclusão de agendamento que não está agendado")
     void validarAgendamentoConcluidoDeveFalharComStatusInvalido() {
         var agendamento = agendamento(StatusAgendamento.CANCELADO);
-        when(agendamentoRepository.findById(1L)).thenReturn(Optional.of(agendamento));
+        var barbeariaId = agendamento.getBarbearia().getId();
+        var admin = autenticado(usuario(99L, "admin@gmail.com"), Roles.ADMIN, barbeariaId);
+        when(agendamentoRepository.findByIdAndBarbeariaId(1L, barbeariaId)).thenReturn(Optional.of(agendamento));
 
         var excecao = assertThrows(ValidacaoException.class,
-                () -> service.validarAgendamentoConcluido(1L));
+                () -> service.validarAgendamentoConcluido(barbeariaId, 1L, admin));
 
         assertEquals("Agendamento inválido para conclusão - Status inválido para alteração.", excecao.getMessage());
         verify(agendamentoRepository, never()).save(any());
@@ -160,10 +188,11 @@ class AgendamentoServiceTest {
     @DisplayName("Deve cancelar agendamento de administrador")
     void cancelarAgendamentoDevePermitirAdministrador() {
         var agendamento = agendamento(StatusAgendamento.AGENDADO);
-        var administrador = autenticado(usuario(99L, "admin@gmail.com"), Roles.ADMIN, agendamento.getBarbearia().getId());
-        when(agendamentoRepository.findById(1L)).thenReturn(Optional.of(agendamento));
+        var barbeariaId = agendamento.getBarbearia().getId();
+        var administrador = autenticado(usuario(99L, "admin@gmail.com"), Roles.ADMIN, barbeariaId);
+        when(agendamentoRepository.findByIdAndBarbeariaId(1L, barbeariaId)).thenReturn(Optional.of(agendamento));
 
-        var resultado = service.cancelarAgendamento(1L, administrador);
+        var resultado = service.cancelarAgendamento(barbeariaId, 1L, administrador);
 
         assertSame(agendamento, resultado);
         assertEquals(StatusAgendamento.CANCELADO, agendamento.getStatusAgendamento());
@@ -174,12 +203,13 @@ class AgendamentoServiceTest {
     @DisplayName("Deve cancelar agendamento do próprio cliente com antecedência")
     void cancelarAgendamentoDevePermitirClienteAssociado() {
         var agendamento = agendamento(StatusAgendamento.AGENDADO);
+        var barbeariaId = agendamento.getBarbearia().getId();
         agendamento.setDataHoraInicio(LocalDateTime.now().plusHours(2));
-        var clienteAutenticado = autenticado(agendamento.getCliente(), Roles.CLIENTE, agendamento.getBarbearia().getId());
+        var clienteAutenticado = autenticado(agendamento.getCliente(), Roles.CLIENTE, barbeariaId);
 
-        when(agendamentoRepository.findById(1L)).thenReturn(Optional.of(agendamento));
+        when(agendamentoRepository.findByIdAndBarbeariaId(1L, barbeariaId)).thenReturn(Optional.of(agendamento));
 
-        var resultado = service.cancelarAgendamento(1L, clienteAutenticado);
+        var resultado = service.cancelarAgendamento(barbeariaId, 1L, clienteAutenticado);
 
         assertSame(agendamento, resultado);
         assertEquals(StatusAgendamento.CANCELADO, agendamento.getStatusAgendamento());
@@ -189,10 +219,11 @@ class AgendamentoServiceTest {
     @Test
     @DisplayName("Deve rejeitar cancelamento de agendamento inexistente")
     void cancelarAgendamentoDeveFalharQuandoNaoEncontrado() {
-        when(agendamentoRepository.findById(1L)).thenReturn(Optional.empty());
+        var barbeariaId = UUID.randomUUID();
+        when(agendamentoRepository.findByIdAndBarbeariaId(1L, barbeariaId)).thenReturn(Optional.empty());
 
         assertThrows(EntityNotFoundException.class,
-                () -> service.cancelarAgendamento(1L, autenticado(usuario(99L, "admin@gmail.com"), Roles.ADMIN, UUID.randomUUID())));
+                () -> service.cancelarAgendamento(barbeariaId, 1L, autenticado(usuario(99L, "admin@gmail.com"), Roles.ADMIN, barbeariaId)));
 
         verify(agendamentoRepository, never()).save(any());
     }
@@ -201,10 +232,11 @@ class AgendamentoServiceTest {
     @DisplayName("Deve rejeitar cancelamento de agendamento concluído")
     void cancelarAgendamentoDeveFalharQuandoConcluido() {
         var agendamento = agendamento(StatusAgendamento.CONCLUIDO);
-        when(agendamentoRepository.findById(1L)).thenReturn(Optional.of(agendamento));
+        var barbeariaId = agendamento.getBarbearia().getId();
+        when(agendamentoRepository.findByIdAndBarbeariaId(1L, barbeariaId)).thenReturn(Optional.of(agendamento));
 
         var excecao = assertThrows(ValidacaoException.class,
-                () -> service.cancelarAgendamento(1L, autenticado(usuario(99L, "admin@gmail.com"), Roles.ADMIN, agendamento.getBarbearia().getId())));
+                () -> service.cancelarAgendamento(barbeariaId, 1L, autenticado(usuario(99L, "admin@gmail.com"), Roles.ADMIN, barbeariaId)));
 
         assertEquals("Agendamento não pode ser cancelado pois já está concluído.", excecao.getMessage());
         verify(agendamentoRepository, never()).save(any());
@@ -214,11 +246,12 @@ class AgendamentoServiceTest {
     @DisplayName("Deve rejeitar cancelamento de agendamento de outro cliente")
     void cancelarAgendamentoDeveFalharQuandoClienteNaoAssociado() {
         var agendamento = agendamento(StatusAgendamento.AGENDADO);
-        var outroCliente = autenticado(usuario(55L, "outro@gmail.com"), Roles.CLIENTE, agendamento.getBarbearia().getId());
-        when(agendamentoRepository.findById(1L)).thenReturn(Optional.of(agendamento));
+        var barbeariaId = agendamento.getBarbearia().getId();
+        var outroCliente = autenticado(usuario(55L, "outro@gmail.com"), Roles.CLIENTE, barbeariaId);
+        when(agendamentoRepository.findByIdAndBarbeariaId(1L, barbeariaId)).thenReturn(Optional.of(agendamento));
 
         var excecao = assertThrows(ValidacaoException.class,
-                () -> service.cancelarAgendamento(1L, outroCliente));
+                () -> service.cancelarAgendamento(barbeariaId, 1L, outroCliente));
 
         assertEquals("ACESSO NEGADO: Você não pode cancelar o agendamento de outra pessoa.", excecao.getMessage());
         verify(agendamentoRepository, never()).save(any());
@@ -228,12 +261,13 @@ class AgendamentoServiceTest {
     @DisplayName("Deve rejeitar cancelamento de cliente sem antecedência mínima")
     void cancelarAgendamentoDeveFalharSemAntecedencia() {
         var agendamento = agendamento(StatusAgendamento.AGENDADO);
+        var barbeariaId = agendamento.getBarbearia().getId();
         agendamento.setDataHoraInicio(LocalDateTime.now().plusMinutes(10));
-        var clienteAutenticado = autenticado(agendamento.getCliente(), Roles.CLIENTE, agendamento.getBarbearia().getId());
-        when(agendamentoRepository.findById(1L)).thenReturn(Optional.of(agendamento));
+        var clienteAutenticado = autenticado(agendamento.getCliente(), Roles.CLIENTE, barbeariaId);
+        when(agendamentoRepository.findByIdAndBarbeariaId(1L, barbeariaId)).thenReturn(Optional.of(agendamento));
 
         var excecao = assertThrows(ValidacaoException.class,
-                () -> service.cancelarAgendamento(1L, clienteAutenticado));
+                () -> service.cancelarAgendamento(barbeariaId, 1L, clienteAutenticado));
 
         assertEquals("PRAZO DE CANCELAMENTO EXPIRADO: Apenas agendamentos com mais de 30 minutos de antecedência podem ser cancelados. Contate a barbearia diretamente.", excecao.getMessage());
         verify(agendamentoRepository, never()).save(any());
@@ -243,9 +277,13 @@ class AgendamentoServiceTest {
     @DisplayName("Deve excluir agendamento não concluído")
     void excluirAgendamentoDeveExcluirAgendamentoValido() {
         var agendamento = agendamento(StatusAgendamento.CANCELADO);
-        when(agendamentoRepository.findById(1L)).thenReturn(Optional.of(agendamento));
+        var barbeariaId = agendamento.getBarbearia().getId();
+        var admin = autenticado(usuario(99L, "admin@gmail.com"), Roles.ADMIN, barbeariaId);
+        when(barbeariaUsuarioRepository.existsByBarbeariaIdAndUsuarioIdAndRoleInAndAtivoTrue(eq(barbeariaId), eq(99L), any()))
+                .thenReturn(true);
+        when(agendamentoRepository.findByIdAndBarbeariaId(1L, barbeariaId)).thenReturn(Optional.of(agendamento));
 
-        service.excluirAgendamento(1L);
+        service.excluirAgendamento(barbeariaId, 1L, admin);
 
         verify(agendamentoRepository).delete(agendamento);
     }
@@ -253,10 +291,14 @@ class AgendamentoServiceTest {
     @Test
     @DisplayName("Deve rejeitar exclusão de agendamento inexistente")
     void excluirAgendamentoDeveFalharQuandoNaoEncontrado() {
-        when(agendamentoRepository.findById(1L)).thenReturn(Optional.empty());
+        var barbeariaId = UUID.randomUUID();
+        var admin = autenticado(usuario(99L, "admin@gmail.com"), Roles.ADMIN, barbeariaId);
+        when(barbeariaUsuarioRepository.existsByBarbeariaIdAndUsuarioIdAndRoleInAndAtivoTrue(eq(barbeariaId), eq(99L), any()))
+                .thenReturn(true);
+        when(agendamentoRepository.findByIdAndBarbeariaId(1L, barbeariaId)).thenReturn(Optional.empty());
 
         assertThrows(EntityNotFoundException.class,
-                () -> service.excluirAgendamento(1L));
+                () -> service.excluirAgendamento(barbeariaId, 1L, admin));
 
         verify(agendamentoRepository, never()).delete(any());
     }
@@ -265,10 +307,14 @@ class AgendamentoServiceTest {
     @DisplayName("Deve rejeitar exclusão de agendamento concluído")
     void excluirAgendamentoDeveFalharQuandoConcluido() {
         var agendamento = agendamento(StatusAgendamento.CONCLUIDO);
-        when(agendamentoRepository.findById(1L)).thenReturn(Optional.of(agendamento));
+        var barbeariaId = agendamento.getBarbearia().getId();
+        var admin = autenticado(usuario(99L, "admin@gmail.com"), Roles.ADMIN, barbeariaId);
+        when(barbeariaUsuarioRepository.existsByBarbeariaIdAndUsuarioIdAndRoleInAndAtivoTrue(eq(barbeariaId), eq(99L), any()))
+                .thenReturn(true);
+        when(agendamentoRepository.findByIdAndBarbeariaId(1L, barbeariaId)).thenReturn(Optional.of(agendamento));
 
         var excecao = assertThrows(ValidacaoException.class,
-                () -> service.excluirAgendamento(1L));
+                () -> service.excluirAgendamento(barbeariaId, 1L, admin));
 
         assertEquals("Agendamento concluído não pode ser excluído.", excecao.getMessage());
         verify(agendamentoRepository, never()).delete(any());
