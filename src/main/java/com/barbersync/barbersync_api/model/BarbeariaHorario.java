@@ -10,7 +10,13 @@ import java.time.DayOfWeek;
 import java.time.LocalTime;
 
 @Entity
-@Table(name = "barbearia_horarios")
+@Table(
+        name = "barbearia_horarios",
+        uniqueConstraints = @UniqueConstraint(
+                name = "uk_barbearia_horarios_barbearia_dia",
+                columnNames = {"barbearia_id", "dia_semana"}
+        )
+)
 @Getter
 @Setter
 @NoArgsConstructor

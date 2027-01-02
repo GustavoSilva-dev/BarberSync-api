@@ -5,7 +5,7 @@ import com.barbersync.barbersync_api.exception.ValidacaoException;
 import com.barbersync.barbersync_api.model.BarbeariaHorario;
 import com.barbersync.barbersync_api.repository.BarbeariaHorarioRepository;
 import com.barbersync.barbersync_api.repository.ServicoRepository;
-import com.barbersync.barbersync_api.security.BarbeariaContext;
+import jakarta.persistence.EntityNotFoundException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -28,40 +28,34 @@ public class ValidadorHorarioFuncionamento implements ValidadorAgendamento {
     private BarbeariaHorarioRepository barbeariaHorarioRepository;
 
     @Override
-    public void validarAgendamento(DadosCadastroAgendamento dados) {
-        var servico = servicoRepository.getReferenceById(dados.servicoId());
+    public void validarAgendamento(UUID barbeariaId, DadosCadastroAgendamento dados) {
+        var servico = servicoRepository.findByIdAndBarbeariaIdAndAtivoTrue(dados.servicoId(), barbeariaId)
+                .orElseThrow(() -> new EntityNotFoundException("Serviço não encontrado ou inativo para esta barbearia."));
         LocalDateTime dataFinal = dados.dataHoraInicio().plusMinutes(servico.getDuracaoEmMinutos());
 
-        UUID barbeariaId = BarbeariaContext.getBarbeariaId();
-        if (barbeariaId == null && servico.getBarbearia() != null) {
-            barbeariaId = servico.getBarbearia().getId();
-        }
+        List<BarbeariaHorario> horariosDaBarbearia = barbeariaHorarioRepository.findByBarbeariaId(barbeariaId);
+        if (!horariosDaBarbearia.isEmpty()) {
+            DayOfWeek diaSemana = dados.dataHoraInicio().getDayOfWeek();
+            BarbeariaHorario horarioDoDia = horariosDaBarbearia.stream()
+                    .filter(h -> h.getDiaSemana() == diaSemana)
+                    .findFirst()
+                    .orElseThrow(() -> new ValidacaoException("HORÁRIO INVÁLIDO: A barbearia não funciona neste dia da semana."));
 
-        if (barbeariaId != null) {
-            List<BarbeariaHorario> horariosDaBarbearia = barbeariaHorarioRepository.findByBarbeariaId(barbeariaId);
-            if (!horariosDaBarbearia.isEmpty()) {
-                DayOfWeek diaSemana = dados.dataHoraInicio().getDayOfWeek();
-                BarbeariaHorario horarioDoDia = horariosDaBarbearia.stream()
-                        .filter(h -> h.getDiaSemana() == diaSemana)
-                        .findFirst()
-                        .orElseThrow(() -> new ValidacaoException("HORÁRIO INVÁLIDO: A barbearia não funciona neste dia da semana."));
-
-                if (Boolean.TRUE.equals(horarioDoDia.getFechado())
-                        || horarioDoDia.getHoraAbertura() == null
-                        || horarioDoDia.getHoraFechamento() == null) {
-                    throw new ValidacaoException("HORÁRIO INVÁLIDO: A barbearia está fechada neste dia da semana.");
-                }
-
-                boolean cruzaDia = dataFinal.toLocalDate().isAfter(dados.dataHoraInicio().toLocalDate());
-                boolean horarioInicioInvalido = dados.dataHoraInicio().toLocalTime().isBefore(horarioDoDia.getHoraAbertura());
-                boolean horarioFinalInvalido = dataFinal.toLocalTime().isAfter(horarioDoDia.getHoraFechamento());
-
-                if (cruzaDia || horarioInicioInvalido || horarioFinalInvalido) {
-                    throw new ValidacaoException("HORÁRIO INVÁLIDO: A barbearia funciona entre "
-                            + horarioDoDia.getHoraAbertura() + " e " + horarioDoDia.getHoraFechamento() + " neste dia.");
-                }
-                return;
+            if (Boolean.TRUE.equals(horarioDoDia.getFechado())
+                    || horarioDoDia.getHoraAbertura() == null
+                    || horarioDoDia.getHoraFechamento() == null) {
+                throw new ValidacaoException("HORÁRIO INVÁLIDO: A barbearia está fechada neste dia da semana.");
             }
+
+            boolean cruzaDia = dataFinal.toLocalDate().isAfter(dados.dataHoraInicio().toLocalDate());
+            boolean horarioInicioInvalido = dados.dataHoraInicio().toLocalTime().isBefore(horarioDoDia.getHoraAbertura());
+            boolean horarioFinalInvalido = dataFinal.toLocalTime().isAfter(horarioDoDia.getHoraFechamento());
+
+            if (cruzaDia || horarioInicioInvalido || horarioFinalInvalido) {
+                throw new ValidacaoException("HORÁRIO INVÁLIDO: A barbearia funciona entre "
+                        + horarioDoDia.getHoraAbertura() + " e " + horarioDoDia.getHoraFechamento() + " neste dia.");
+            }
+            return;
         }
 
         boolean horarioInicioInvalido = dados.dataHoraInicio().toLocalTime().isBefore(horarioInicioFuncionamento);
