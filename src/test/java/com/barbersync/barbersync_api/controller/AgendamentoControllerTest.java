@@ -1,23 +1,15 @@
 package com.barbersync.barbersync_api.controller;
 
-import com.barbersync.barbersync_api.model.Agendamento;
-import com.barbersync.barbersync_api.dto.agendamento.AgendamentoClientSide;
 import com.barbersync.barbersync_api.dto.agendamento.DadosCadastroAgendamento;
-import com.barbersync.barbersync_api.dto.agendamento.DadosRetornoAgendamento;
+import com.barbersync.barbersync_api.exception.ValidacaoException;
+import com.barbersync.barbersync_api.model.Agendamento;
+import com.barbersync.barbersync_api.model.Barbearia;
+import com.barbersync.barbersync_api.model.Servico;
+import com.barbersync.barbersync_api.model.Usuario;
 import com.barbersync.barbersync_api.model.enums.StatusAgendamento;
 import com.barbersync.barbersync_api.repository.AgendamentoRepository;
-import com.barbersync.barbersync_api.services.AgendamentoService;
-import com.barbersync.barbersync_api.model.Servico;
 import com.barbersync.barbersync_api.repository.ServicoRepository;
-import com.barbersync.barbersync_api.model.Barbeiro;
-import com.barbersync.barbersync_api.model.Cliente;
-import com.barbersync.barbersync_api.model.Usuario;
-import com.barbersync.barbersync_api.model.enums.Roles;
-import org.springframework.http.MediaType;
-import com.barbersync.barbersync_api.model.enums.Status;
-import com.barbersync.barbersync_api.repository.BarbeiroRepository;
-import com.barbersync.barbersync_api.repository.ClienteRepository;
-import com.barbersync.barbersync_api.exception.ValidacaoException;
+import com.barbersync.barbersync_api.services.AgendamentoService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,22 +17,24 @@ import org.springframework.boot.test.autoconfigure.json.AutoConfigureJsonTesters
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.json.JacksonTester;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.when;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -49,12 +43,6 @@ class AgendamentoControllerTest {
 
     @MockitoBean
     private AgendamentoRepository agendamentoRepository;
-
-    @MockitoBean
-    private ClienteRepository clienteRepository;
-
-    @MockitoBean
-    private BarbeiroRepository barbeiroRepository;
 
     @MockitoBean
     private ServicoRepository servicoRepository;
@@ -115,7 +103,7 @@ class AgendamentoControllerTest {
     @WithMockUser(authorities = "ADMIN")
     void criarAgendamentoComBarbeiroInativoStatus400() throws Exception {
         when(agendamentoService.validarDadosAgendamento(any()))
-                .thenThrow(new ValidacaoException("Barbeiro não encontrado ou inativo no sistema."));
+                .thenThrow(new ValidacaoException("O usuário selecionado não possui vínculo ativo como barbeiro ou admin nesta barbearia."));
 
         mockMvc.perform(post("/agendamentos/admin-side")
                         .content(jsonCadastroAgendamento())
@@ -127,7 +115,7 @@ class AgendamentoControllerTest {
         var dados = new DadosCadastroAgendamento(
                 LocalDateTime.parse("30/09/2026 13:00", DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")),
                 1L,
-                1L,
+                2L,
                 1L
         );
 
@@ -135,11 +123,12 @@ class AgendamentoControllerTest {
     }
 
     private Agendamento agendamento(StatusAgendamento status) {
-        var usuario = new Usuario(1L, "Gerson", "senhateste", "email@gmail.com", Roles.CLIENTE);
-        var cliente = new Cliente(1L, "11999992222", Status.ATIVO, usuario);
-        var barbeiro = new Barbeiro(1L, usuario, "55599900011", "11999992222", Status.ATIVO);
+        var barbearia = new Barbearia();
+        barbearia.setId(UUID.randomUUID());
+        var barbeiro = new Usuario(1L, "Carlos", "senhateste", "barbeiro@gmail.com", "11999992222", "55599900011");
+        var cliente = new Usuario(2L, "Gerson", "senhateste", "cliente@gmail.com", "11999993333", null);
         var servico = new Servico(1L, "Corte de Barba", "Corte de qualquer tipo diverso de barba",
-                BigDecimal.valueOf(34.99), 60, true);
+                BigDecimal.valueOf(34.99), 60, true, barbearia);
 
         return new Agendamento(
                 1L,
@@ -148,7 +137,8 @@ class AgendamentoControllerTest {
                 status,
                 barbeiro,
                 cliente,
-                servico
+                servico,
+                barbearia
         );
     }
 }

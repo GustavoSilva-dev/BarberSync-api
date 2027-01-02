@@ -12,6 +12,10 @@ public record DadosCadastroUsuario(
         String email,
 
         @NotBlank(message = "O campo senha é obrigatório.")
-        String senha
+        String senha,
+
+        String telefone,
+
+        String cpf
 ) {
 }

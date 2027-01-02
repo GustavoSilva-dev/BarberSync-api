@@ -10,6 +10,8 @@ public record DadosRetornoUsuario(
         Long id,
         String nome,
         String email,
+        String telefone,
+        String cpf,
         BsRole bsRole,
         List<DadosVinculoResumo> barbearias
 ) {
@@ -18,6 +20,8 @@ public record DadosRetornoUsuario(
                 usuario.getId(),
                 usuario.getNome(),
                 usuario.getEmail(),
+                usuario.getTelefone(),
+                usuario.getCpf(),
                 bsRole != null ? bsRole : BsRole.USER,
                 barbearias
         );

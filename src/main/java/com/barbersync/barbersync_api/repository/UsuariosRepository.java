@@ -9,4 +9,6 @@ public interface UsuariosRepository extends JpaRepository<Usuario, Long> {
     Optional<Usuario> findByEmail(String email);
 
     boolean existsByEmail(String email);
+
+    boolean existsByCpf(String cpf);
 }

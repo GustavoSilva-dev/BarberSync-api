@@ -34,11 +34,11 @@ public class Agendamento {
 
     @ManyToOne
     @JoinColumn(name = "id_barbeiro")
-    private Barbeiro barbeiro;
+    private Usuario barbeiro;
 
     @ManyToOne
     @JoinColumn(name = "id_cliente")
-    private Cliente cliente;
+    private Usuario cliente;
 
     @ManyToOne
     @JoinColumn(name = "id_servico")

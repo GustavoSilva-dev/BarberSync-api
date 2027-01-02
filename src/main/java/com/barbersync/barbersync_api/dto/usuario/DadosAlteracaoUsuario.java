@@ -8,6 +8,10 @@ public record DadosAlteracaoUsuario(
         @Email(message = "O e-mail informado deve ser válido, exemplo: usuario@dominio.com.")
         String email,
 
-        String senha
+        String senha,
+
+        String telefone,
+
+        String cpf
 ) {
 }

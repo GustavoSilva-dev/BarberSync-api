@@ -24,4 +24,10 @@ public class Usuario {
 
     @Email
     private String email;
+
+    @Column(length = 30)
+    private String telefone;
+
+    @Column(length = 33, unique = true)
+    private String cpf;
 }
